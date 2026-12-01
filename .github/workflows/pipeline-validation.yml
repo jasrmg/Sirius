@@ -157,6 +157,7 @@ jobs:
       - name: Task - Run test command
         env:
           IMAGE: ${{ needs.build.outputs.image }}
+          ENVIRONMENT: ${{ inputs.environment }}
           TEST_COMMAND: ${{ inputs.test_command }}
         run: |
           if [ -z "$TEST_COMMAND" ]; then
