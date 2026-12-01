@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from semver_calc import classify, image_tag, next_version, version_from_repo
+from semver_calc import classify, current_version, image_tag, next_version, version_from_repo
 
 
 class ClassifyTests(unittest.TestCase):
@@ -85,7 +85,9 @@ class RepoTests(unittest.TestCase):
             commit(repo, "feat: history before the first tag")
             self.assertEqual(version_from_repo(repo), "0.1.0")
 
+            self.assertEqual(current_version(repo), "")
             git(repo, "tag", "v0.1.0")
+            self.assertEqual(current_version(repo), "0.1.0")
             commit(repo, "docs: only notes")
             self.assertEqual(version_from_repo(repo), "0.1.0")
 

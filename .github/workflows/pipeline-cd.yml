@@ -1,0 +1,75 @@
+# Caller sets the run title: deploy ${{ inputs.environment }}
+
+name: CD
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: Image name under ghcr.io/<owner>/
+        required: true
+        type: string
+      image_digest:
+        description: Digest to deploy, sha256 and 64 hex characters
+        required: true
+        type: string
+      environment:
+        description: uat or prod
+        required: true
+        type: string
+      deploy_command:
+        description: Command that deploys the image already pushed
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: "Task - Deploy to ${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Task - Checkout digest check
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Require a main-build digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ inputs.image_name }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          case "$ENVIRONMENT" in
+            uat|prod) ;;
+            *) echo "environment must be uat or prod" >&2; exit 1 ;;
+          esac
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          package=$(printf '%s' "$PACKAGE" | tr '[:upper:]' '[:lower:]')
+          if ! versions=$(gh api --paginate --slurp "/orgs/${owner}/packages/container/${package}/versions"); then
+            versions=$(gh api --paginate --slurp "/users/${owner}/packages/container/${package}/versions")
+          fi
+          printf '%s' "$versions" | python3 sirius-template/src/require_main_digest.py "$IMAGE_DIGEST"
+
+      - name: Task - Deploy
+        env:
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ inputs.image_name }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_COMMAND: ${{ inputs.deploy_command }}
+        run: |
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          package=$(printf '%s' "$PACKAGE" | tr '[:upper:]' '[:lower:]')
+          export IMAGE="ghcr.io/${owner}/${package}@${IMAGE_DIGEST}"
+          bash -euo pipefail -c "$DEPLOY_COMMAND"

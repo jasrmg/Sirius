@@ -70,6 +70,14 @@ def image_tag(version, event, number, sha):
     return f"v{version}-{event}{number}-{short[:7]}"
 
 
+def current_version(repo):
+    """Return the latest X.Y.Z release, or an empty string when no tag exists."""
+    tag = latest_release_tag(repo)
+    if tag is None:
+        return ""
+    return tag[1:]
+
+
 def version_from_repo(repo):
     """Read tags and commits in repo and return the next X.Y.Z."""
     tag = latest_release_tag(repo)
@@ -122,10 +130,14 @@ def _git(repo, *args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print the next version or image tag.")
+    parser.add_argument("--current", action="store_true", help="Print the latest X.Y.Z release.")
     parser.add_argument("--event", choices=("pr", "build"))
     parser.add_argument("--number", type=int)
     parser.add_argument("--sha")
     args = parser.parse_args(argv)
+    if args.current:
+        print(current_version(Path.cwd()))
+        return
     version = version_from_repo(Path.cwd())
     given = (args.event, args.number, args.sha)
     if given == (None, None, None):
