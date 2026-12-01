@@ -92,9 +92,11 @@ jobs:
           version=$(python3 sirius-template/src/semver_calc.py)
           tag=$(python3 sirius-template/src/semver_calc.py --event pr --number "$PR_NUMBER" --sha "$HEAD_SHA")
           image=$(printf '%s/%s' "$OWNER" "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "image=$image"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: "Task - Build ${{ needs.version.outputs.tag }}"
