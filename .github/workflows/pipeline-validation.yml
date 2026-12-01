@@ -1,0 +1,198 @@
+# Caller sets the run title: PR <number> • <pull request title>
+
+name: Validation
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: Image name under ghcr.io/<owner>/
+        required: true
+        type: string
+      dockerfile:
+        description: Dockerfile path in the caller repository
+        required: false
+        type: string
+        default: Dockerfile
+      context:
+        description: Docker build context in the caller repository
+        required: false
+        type: string
+        default: .
+      run_test:
+        description: Run test_command after the image is pushed
+        required: false
+        type: boolean
+        default: true
+      test_command:
+        description: Command to run when run_test is true
+        required: false
+        type: string
+        default: ""
+      run_deploy:
+        description: Run deploy_command after the image is pushed
+        required: false
+        type: boolean
+        default: true
+      deploy_command:
+        description: Command to run when run_deploy is true
+        required: false
+        type: string
+        default: ""
+      environment:
+        description: Value passed to the command as ENVIRONMENT
+        required: false
+        type: string
+        default: dev
+    outputs:
+      tag:
+        description: Image tag, such as v0.1.0-pr123-abcdef0
+        value: ${{ jobs.build.outputs.tag }}
+      digest:
+        description: Image digest, sha256:...
+        value: ${{ jobs.build.outputs.digest }}
+      image:
+        description: Image by digest, ghcr.io/<owner>/<name>@sha256:...
+        value: ${{ jobs.build.outputs.image }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  version:
+    name: Task - Calculate image tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      image: ${{ steps.tag.outputs.image }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Task - Checkout semver script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Calculate image tag
+        id: tag
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          OWNER: ${{ github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          version=$(python3 sirius-template/src/semver_calc.py)
+          tag=$(python3 sirius-template/src/semver_calc.py --event pr --number "$PR_NUMBER" --sha "$HEAD_SHA")
+          image=$(printf '%s/%s' "$OWNER" "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "image=$image"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: "Task - Build ${{ needs.version.outputs.tag }}"
+    needs: version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ needs.version.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+      image: ghcr.io/${{ needs.version.outputs.image }}@${{ steps.push.outputs.digest }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Task - Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Task - Build and push image
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: true
+          tags: ghcr.io/${{ needs.version.outputs.image }}:${{ needs.version.outputs.tag }}
+
+      - name: Task - Record image digest
+        run: echo "${{ steps.push.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Task - Run tests
+    needs: build
+    if: inputs.run_test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Task - Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Task - Pull image
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+        run: docker pull "$IMAGE"
+
+      - name: Task - Run test command
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          TEST_COMMAND: ${{ inputs.test_command }}
+        run: |
+          if [ -z "$TEST_COMMAND" ]; then
+            echo "Pass test_command when run_test is true." >&2
+            exit 1
+          fi
+          bash -euo pipefail -c "$TEST_COMMAND"
+
+  # A failed deploy stays visible and does not fail the workflow.
+  deploy:
+    name: "Task - Deploy to ${{ inputs.environment }}"
+    needs: [build, test]
+    if: ${{ inputs.run_deploy && needs.build.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Task - Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Task - Deploy
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_COMMAND: ${{ inputs.deploy_command }}
+        run: |
+          if [ -z "$DEPLOY_COMMAND" ]; then
+            echo "Pass deploy_command when run_deploy is true." >&2
+            exit 1
+          fi
+          bash -euo pipefail -c "$DEPLOY_COMMAND"
