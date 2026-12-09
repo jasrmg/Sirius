@@ -2,8 +2,10 @@
 
 The latest exact tag vX.Y.Z is the current release. Subjects since that tag
 are scored once: a breaking change bumps the major, feat bumps the minor,
-and fix bumps the patch. The highest bump wins. With no tag yet, the version
-is 0.1.0 and older subjects are ignored.
+and fix or perf bumps the patch. The other conventional types (refactor, build,
+ci, docs, style, test, chore, revert) give no bump, and ref is kept as an alias
+of refactor. The highest bump wins. With no tag yet, the version is 0.1.0 and
+older subjects are ignored.
 
 The image tag is v<version>-pr<number>-<short-sha> on a pull request and
 v<version>-build<run-number>-<short-sha> on main. The short sha is 7 characters.
@@ -17,8 +19,11 @@ from pathlib import Path
 
 RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 SUBJECT = re.compile(
-    r"^(feat|fix|docs|test|chore|ref|ci)(\([^)]*\))?(!)?: "
+    r"^(feat|fix|perf|refactor|ref|build|ci|docs|style|test|chore|revert)"
+    r"(\([^)]*\))?(!)?: "
 )
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
+BUMPS = {"feat": "minor", "fix": "patch", "perf": "patch"}
 RANK = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 
 
@@ -26,16 +31,11 @@ def classify(message):
     """Return none, patch, minor, or major for one commit message."""
     subject, _, body = message.partition("\n")
     match = SUBJECT.match(subject.strip())
-    if "BREAKING CHANGE:" in message or (match and match.group(3)):
+    if BREAKING_FOOTER.search(body) or (match and match.group(3)):
         return "major"
     if not match:
         return "none"
-    kind = match.group(1)
-    if kind == "feat":
-        return "minor"
-    if kind == "fix":
-        return "patch"
-    return "none"
+    return BUMPS.get(match.group(1), "none")
 
 
 def next_version(current, messages):
