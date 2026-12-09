@@ -96,3 +96,28 @@ jobs:
 ```
 
 The job uses a GitHub Environment named `uat` or `prod`. Put that environment's secrets there. The command receives `IMAGE` as `ghcr.io/<owner>/<image>@sha256:…` and `ENVIRONMENT` as `uat` or `prod`. A digest tagged only by a pull request is rejected.
+
+## Prune
+
+Optional. Deletes old versions of an image and keeps the newest ones. Run it on a schedule from the consumer, so the package does not grow without limit. `keep` defaults to 10.
+
+```yaml
+name: Prune images
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 0"
+
+permissions:
+  packages: write
+
+jobs:
+  prune:
+    uses: jasrmg/Sirius/.github/workflows/pipeline-prune.yml@<sha>
+    with:
+      image_name: smartport
+      keep: 10
+```
+
+The package must already exist, so the first run waits until a pipeline has pushed an image. Keep enough versions that the digest you want to deploy is still there.
