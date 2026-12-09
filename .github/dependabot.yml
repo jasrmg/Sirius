@@ -1,0 +1,15 @@
+# weekly version updates for the actions pinned in this repository's workflows
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Asia/Manila
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
