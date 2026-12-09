@@ -1,5 +1,6 @@
 # Sirius
 
+[![Release](https://img.shields.io/github/v/release/jasrmg/Sirius?style=for-the-badge&label=release)](https://github.com/jasrmg/Sirius/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 
 [![Sirius, the four callers and the workflow each one runs](docs/sirius-pipeline.svg)](docs/sirius-pipeline.svg)
@@ -20,7 +21,7 @@ Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deplo
 
 ## Add it to an app repo
 
-Keep a Dockerfile and a test command. Add the caller files below and pin every `uses` line to a commit SHA of this repository. `run_test` and `run_deploy` default to true. Set either to `false` to skip that job.
+Keep a Dockerfile and a test command. Add the caller files below and pin every `uses` line to the commit SHA of a [release](https://github.com/jasrmg/Sirius/releases) of this repository, with the version in a comment, for example `@<sha> # v1.0.0`. Dependabot reads that comment and opens a pull request when a newer release comes out. `run_test` and `run_deploy` default to true. Set either to `false` to skip that job.
 
 ### Validation
 
@@ -40,7 +41,7 @@ permissions:
 
 jobs:
   validate:
-    uses: jasrmg/Sirius/.github/workflows/pipeline-validation.yml@<sha>
+    uses: jasrmg/Sirius/.github/workflows/pipeline-validation.yml@<sha> # v1.0.0
     with:
       image_name: smartport
       test_command: npm run test:e2e -- tests/public.spec.js
@@ -66,7 +67,7 @@ permissions:
 
 jobs:
   ci:
-    uses: jasrmg/Sirius/.github/workflows/pipeline-ci.yml@<sha>
+    uses: jasrmg/Sirius/.github/workflows/pipeline-ci.yml@<sha> # v1.0.0
     with:
       image_name: smartport
       test_command: npm run test:e2e -- tests/public.spec.js
@@ -127,7 +128,7 @@ permissions:
 
 jobs:
   deploy:
-    uses: jasrmg/Sirius/.github/workflows/pipeline-cd.yml@<sha>
+    uses: jasrmg/Sirius/.github/workflows/pipeline-cd.yml@<sha> # v1.0.0
     with:
       image_name: smartport
       environment: ${{ inputs.environment }}
@@ -155,7 +156,7 @@ permissions:
 
 jobs:
   prune:
-    uses: jasrmg/Sirius/.github/workflows/pipeline-prune.yml@<sha>
+    uses: jasrmg/Sirius/.github/workflows/pipeline-prune.yml@<sha> # v1.0.0
     with:
       image_name: smartport
       keep: 10
