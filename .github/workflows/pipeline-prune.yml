@@ -1,0 +1,31 @@
+# deletes old versions of an image under ghcr.io/<owner>/ and keeps the newest ones.
+
+name: Prune
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: Image name under ghcr.io/<owner>/
+        required: true
+        type: string
+      keep:
+        description: Number of newest versions to keep
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  packages: write
+
+jobs:
+  prune:
+    name: Task - Prune old images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Delete old image versions
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        with:
+          package-name: ${{ inputs.image_name }}
+          package-type: container
+          min-versions-to-keep: ${{ inputs.keep }}
