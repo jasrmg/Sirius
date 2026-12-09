@@ -197,3 +197,28 @@ jobs:
             exit 1
           fi
           bash -euo pipefail -c "$DEPLOY_COMMAND"
+
+  # A skipped test counts as a pass for a required check, so this job fails when any job it waits on did not succeed.
+  result:
+    name: Task - Pipeline result
+    needs: [version, build, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout gate script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Check every job
+        env:
+          VERSION_RESULT: ${{ needs.version.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          RUN_TEST: ${{ inputs.run_test }}
+        run: |
+          args=(version="$VERSION_RESULT" build="$BUILD_RESULT" test="$TEST_RESULT")
+          if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi
+          python3 sirius-template/src/gate_check.py "${args[@]}"
