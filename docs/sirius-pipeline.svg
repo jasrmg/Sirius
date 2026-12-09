@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="sirius-title sirius-desc">
+  <title id="sirius-title">Sirius</title>
+  <desc id="sirius-desc">The four caller workflows in an app repository and the Sirius reusable workflow each one runs.</desc>
+  <rect width="960" height="600" fill="#101114"/>
+  <text x="56" y="78" fill="#f4f1ea" font-family="Georgia, 'Palatino Linotype', Palatino, serif" font-size="64">Sirius</text>
+  <text x="58" y="108" fill="#9a9ba3" font-family="Segoe UI, system-ui, sans-serif" font-size="16">Reusable GitHub Actions pipelines for container apps.</text>
+  <text x="56" y="176" fill="#8d8f98" font-family="Consolas, ui-monospace, monospace" font-size="12" letter-spacing="2.2">IN THE APP REPO</text>
+  <text x="456" y="176" fill="#8d8f98" font-family="Consolas, ui-monospace, monospace" font-size="12" letter-spacing="2.2">IN SIRIUS</text>
+  <rect x="56" y="196" width="300" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="206" y="224" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">Validation</text>
+  <text x="206" y="244" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">on a pull request</text>
+  <line x1="356" y1="230" x2="448" y2="230" stroke="#d7d8de" stroke-opacity="0.75"/>
+  <polygon points="448,226 456,230 448,234" fill="#d7d8de"/>
+  <rect x="456" y="196" width="448" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="680" y="224" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">pipeline-validation.yml</text>
+  <text x="680" y="244" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">version, build, test, result</text>
+  <rect x="56" y="292" width="300" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="206" y="320" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">CI</text>
+  <text x="206" y="340" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">on a push to main</text>
+  <line x1="356" y1="326" x2="448" y2="326" stroke="#e08a5a"/>
+  <polygon points="448,322 456,326 448,330" fill="#e08a5a"/>
+  <rect x="456" y="292" width="448" height="68" rx="8" fill="#16181d" stroke="#e08a5a" stroke-width="1.5"/>
+  <text x="680" y="320" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">pipeline-ci.yml</text>
+  <text x="680" y="340" text-anchor="middle" fill="#e08a5a" font-family="Consolas, ui-monospace, monospace" font-size="12">version, build, test, deploy, tag, result</text>
+  <rect x="56" y="388" width="300" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="206" y="416" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">CD</text>
+  <text x="206" y="436" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">run by hand</text>
+  <line x1="356" y1="422" x2="448" y2="422" stroke="#d7d8de" stroke-opacity="0.75"/>
+  <polygon points="448,418 456,422 448,426" fill="#d7d8de"/>
+  <rect x="456" y="388" width="448" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="680" y="416" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">pipeline-cd.yml</text>
+  <text x="680" y="436" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">check the digest, deploy to uat or prod</text>
+  <rect x="56" y="484" width="300" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="206" y="512" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">Prune images</text>
+  <text x="206" y="532" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">every week</text>
+  <line x1="356" y1="518" x2="448" y2="518" stroke="#d7d8de" stroke-opacity="0.75"/>
+  <polygon points="448,514 456,518 448,522" fill="#d7d8de"/>
+  <rect x="456" y="484" width="448" height="68" rx="8" fill="#16181d" stroke="#d7d8de" stroke-opacity="0.5"/>
+  <text x="680" y="512" text-anchor="middle" fill="#f4f1ea" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="600">pipeline-prune.yml</text>
+  <text x="680" y="532" text-anchor="middle" fill="#9a9ba3" font-family="Consolas, ui-monospace, monospace" font-size="12">delete old images, keep the newest</text>
+</svg>
