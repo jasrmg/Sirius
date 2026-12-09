@@ -39,6 +39,16 @@ on:
         required: false
         type: string
         default: ""
+      deploy_environment:
+        description: GitHub Environment the deploy job runs in, and the ENVIRONMENT the deploy command sees. Defaults to environment.
+        required: false
+        type: string
+        default: ""
+      deploy_secrets:
+        description: Names of secrets to pass to deploy_command as environment variables, separated by commas
+        required: false
+        type: string
+        default: ""
       environment:
         description: Value passed to the command as ENVIRONMENT
         required: false
@@ -176,15 +186,23 @@ jobs:
           bash -euo pipefail -c "$TEST_COMMAND"
 
   deploy:
-    name: "Task - Deploy to ${{ inputs.environment }}"
+    name: "Task - Deploy to ${{ inputs.deploy_environment || inputs.environment }}"
     needs: [build, test]
     if: ${{ inputs.run_deploy && needs.build.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.deploy_environment || inputs.environment }}
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
+
+      - name: Task - Checkout deploy secrets script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
 
       - name: Task - Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -193,10 +211,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Task - Pass deploy secrets to the command
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.deploy_secrets }}
+        run: |
+          python3 sirius-template/src/deploy_vars.py
+          rm -rf sirius-template
+
       - name: Task - Deploy
         env:
           IMAGE: ${{ needs.build.outputs.image }}
-          ENVIRONMENT: ${{ inputs.environment }}
+          ENVIRONMENT: ${{ inputs.deploy_environment || inputs.environment }}
           DEPLOY_COMMAND: ${{ inputs.deploy_command }}
         run: |
           if [ -z "$DEPLOY_COMMAND" ]; then
@@ -225,3 +251,32 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag "v$VERSION"
           git push origin "v$VERSION"
+
+  # A skipped test counts as a pass for a required check, so this job fails when any job it waits on did not succeed.
+  result:
+    name: Task - Pipeline result
+    needs: [version, build, test, deploy, tag]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout gate script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Check every job
+        env:
+          VERSION_RESULT: ${{ needs.version.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          TAG_RESULT: ${{ needs.tag.result }}
+          RUN_TEST: ${{ inputs.run_test }}
+          RUN_DEPLOY: ${{ inputs.run_deploy }}
+        run: |
+          args=(version="$VERSION_RESULT" build="$BUILD_RESULT" test="$TEST_RESULT" deploy="$DEPLOY_RESULT" tag="$TAG_RESULT" --may-skip tag)
+          if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi
+          if [ "$RUN_DEPLOY" != "true" ]; then args+=(--may-skip deploy); fi
+          python3 sirius-template/src/gate_check.py "${args[@]}"

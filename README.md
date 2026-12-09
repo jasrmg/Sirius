@@ -58,6 +58,27 @@ jobs:
 
 `contents: write` is what pushes the `vX.Y.Z` git tag when the version changed. Keep the squash title as `feat:`, `fix:`, or a breaking-change title. That title is the commit this workflow scores.
 
+### Deploying from CI
+
+With `run_deploy: true`, the deploy job runs in a GitHub Environment. Name it with `deploy_environment`. When it is empty, the job uses `environment`. The command sees that name as `ENVIRONMENT`. A separate `deploy_environment` lets the tests run as `qat` while the deploy runs in an environment such as `production`.
+
+Put the deploy secrets in that GitHub Environment. List their names in `deploy_secrets`, separated by commas, and add `secrets: inherit` to the caller job. The command reads each one as an environment variable with the same name. Names that start with `GITHUB_` or `RUNNER_`, and `PATH`, `BASH_ENV`, `NODE_OPTIONS`, `IMAGE`, and `ENVIRONMENT`, are refused. A listed secret with no value fails the job before the command runs.
+
+```yaml
+    with:
+      image_name: myapp
+      environment: qat
+      run_deploy: true
+      deploy_environment: production
+      deploy_secrets: API_TOKEN,API_PROJECT
+      deploy_command: bash scripts/deploy.sh
+    secrets: inherit
+```
+
+### Pipeline result
+
+The validation and CI templates end with a job named `Task - Pipeline result`. It fails when the version, build, or test job did not succeed. GitHub treats a skipped required check as a pass, so a failed build would otherwise let the skipped test through. Require `<caller job> / Task - Pipeline result` in a branch ruleset instead of the other task names. A test job that was turned off with `run_test: false` is allowed to be skipped.
+
 ## CD
 
 Manual deploy of a digest the main build already pushed. The list title is `deploy uat` or `deploy prod`.
