@@ -15,20 +15,37 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classify("feat(seed): add voyages"), "minor")
         self.assertEqual(classify("fix: close the reset dialog"), "patch")
         self.assertEqual(classify("fix(api): close the reset dialog"), "patch")
+        self.assertEqual(classify("perf: cache the lookup"), "patch")
+        self.assertEqual(classify("perf(db): cache the lookup"), "patch")
         for subject in (
             "docs: note the flow",
             "test: cover login",
             "chore: tidy imports",
+            "refactor: rename the helper",
             "ref: rename the helper",
             "ci: pin an action",
+            "build: bump the base image",
+            "style: format the file",
+            "revert: undo the route change",
         ):
             self.assertEqual(classify(subject), "none", subject)
 
     def test_breaking_subject_or_footer(self):
         self.assertEqual(classify("feat!: drop the old route"), "major")
         self.assertEqual(classify("fix!: drop the old route"), "major")
+        self.assertEqual(classify("refactor(api)!: drop the old route"), "major")
         message = "fix: adjust the payload\n\nBREAKING CHANGE: field id is gone\n"
         self.assertEqual(classify(message), "major")
+        message = "fix: adjust the payload\n\nBREAKING-CHANGE: field id is gone\n"
+        self.assertEqual(classify(message), "major")
+        message = "chore: bump\n\nSigned-off-by: a\nBREAKING CHANGE: field id is gone\n"
+        self.assertEqual(classify(message), "major")
+
+    def test_breaking_text_outside_a_footer_does_not_bump(self):
+        self.assertEqual(classify("docs: explain BREAKING CHANGE: lines"), "none")
+        message = "docs: notes\n\nsee the BREAKING CHANGE: section\n"
+        self.assertEqual(classify(message), "none")
+        self.assertEqual(classify("feat: bump\n\nbreaking change: lowercase"), "minor")
 
     def test_plain_sentence_does_not_bump(self):
         self.assertEqual(classify("update firebase creds"), "none")
@@ -43,6 +60,8 @@ class NextVersionTests(unittest.TestCase):
         self.assertEqual(next_version("0.1.0", ["feat: voyages"]), "0.2.0")
         self.assertEqual(next_version("0.2.0", ["feat!: drop it"]), "1.0.0")
         self.assertEqual(next_version("0.1.0", ["docs: readme", "chore: ignore"]), "0.1.0")
+        self.assertEqual(next_version("0.1.0", ["perf: faster", "docs: readme"]), "0.1.1")
+        self.assertEqual(next_version("0.1.0", ["perf: faster", "feat: new"]), "0.2.0")
 
     def test_highest_bump_wins_once(self):
         messages = ["fix: one", "feat: two", "fix: three"]

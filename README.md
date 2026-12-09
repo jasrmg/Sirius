@@ -188,10 +188,12 @@ The latest release is the newest git tag `vX.Y.Z`. The workflow reads the commit
 
 | Commit subject | Bump |
 | --- | --- |
-| `fix:` | patch |
+| `fix:`, `perf:` | patch |
 | `feat:` | minor |
-| `feat!:` or a `BREAKING CHANGE` footer | major |
-| `docs:`, `test:`, `chore:`, `ref:`, `ci:` | none |
+| `!` after the type (`feat!:`) or a `BREAKING CHANGE:` footer | major |
+| `refactor:`, `build:`, `ci:`, `docs:`, `style:`, `test:`, `chore:`, `revert:` | none |
+
+The types follow [Conventional Commits](https://www.conventionalcommits.org/). `ref:` still works as a short form of `refactor:`. A subject that matches none of these gives no bump.
 
 A pull request is scored by its own commits, so its image shows the version the merge would produce. On `main` the same rules run against the commits just merged, and CI pushes the git tag when the number changes.
 
