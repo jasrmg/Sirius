@@ -1,10 +1,28 @@
 # Sirius
 
-Reusable workflows for a trunk-based pipeline. The consumer keeps a Dockerfile and three short callers. Pin every `uses` line to a commit SHA of this repository.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 
-`run_test` and `run_deploy` default to true. Set either to `false` to skip that job.
+[![Sirius, the four callers and the workflow each one runs](docs/sirius-pipeline.svg)](docs/sirius-pipeline.svg)
 
-## Validation
+Sirius is a set of reusable GitHub Actions workflows for container apps. An app repository keeps its Dockerfile, a test command, and a few short caller files. Sirius works out the version, builds and pushes the image to GitHub Container Registry, runs the tests against that image, deploys, and tags the release.
+
+Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
+
+## What it does
+
+- **Versions from commits.** The next `X.Y.Z` comes from the conventional commit subjects since the latest `vX.Y.Z` tag. Nobody edits a version file.
+- **One image per run.** Every image tag carries the version, the pull request or build number, and the short commit. Tests and deploys use the image by digest.
+- **Promotion by digest.** CD deploys a digest that a main build pushed and rejects one that only a pull request built.
+- **A gate that skipped jobs cannot pass.** `Task - Pipeline result` fails when a build or test failed, even if a later job was skipped.
+- **Deploy secrets by name.** The caller lists secret names, the deploy job reads them from a GitHub Environment, and the values are never printed.
+- **Pinned and checked.** Every pull request to this repository runs the unit tests, actionlint, and a policy check that rejects an action not pinned to a commit SHA.
+- **Pruning.** A weekly workflow deletes old images and keeps the newest ones.
+
+## Add it to an app repo
+
+Keep a Dockerfile and a test command. Add the caller files below and pin every `uses` line to a commit SHA of this repository. `run_test` and `run_deploy` default to true. Set either to `false` to skip that job.
+
+### Validation
 
 Runs on a pull request. The list title is set here.
 
@@ -30,7 +48,7 @@ jobs:
       run_deploy: false
 ```
 
-## CI
+### CI
 
 Runs after a merge to `main`.
 
@@ -58,7 +76,7 @@ jobs:
 
 `contents: write` is what pushes the `vX.Y.Z` git tag when the version changed. Keep the squash title as `feat:`, `fix:`, or a breaking-change title. That title is the commit this workflow scores.
 
-### Deploying from CI
+#### Deploying from CI
 
 With `run_deploy: true`, the deploy job runs in a GitHub Environment. Name it with `deploy_environment`. When it is empty, the job uses `environment`. The command sees that name as `ENVIRONMENT`. A separate `deploy_environment` lets the tests run as `qat` while the deploy runs in an environment such as `production`.
 
@@ -75,11 +93,13 @@ Put the deploy secrets in that GitHub Environment. List their names in `deploy_s
     secrets: inherit
 ```
 
-### Pipeline result
+#### Pipeline result
 
-The validation and CI templates end with a job named `Task - Pipeline result`. It fails when the version, build, or test job did not succeed. GitHub treats a skipped required check as a pass, so a failed build would otherwise let the skipped test through. Require `<caller job> / Task - Pipeline result` in a branch ruleset instead of the other task names. A test job that was turned off with `run_test: false` is allowed to be skipped.
+The validation and CI templates end with a job named `Task - Pipeline result`. In validation it waits on the version, build, and test jobs. In CI it also waits on deploy and tag. It fails when any of them did not succeed. A skipped job passes only when it is allowed to skip: the tag job when the version did not change, and test or deploy when `run_test` or `run_deploy` is `false`.
 
-## CD
+GitHub treats a skipped required check as a pass, so without this job a failed build would let a skipped test through. Require `<caller job> / Task - Pipeline result` in a branch ruleset instead of the other task names.
+
+### CD
 
 Manual deploy of a digest the main build already pushed. The list title is `deploy uat` or `deploy prod`.
 
@@ -118,7 +138,7 @@ jobs:
 
 The job uses a GitHub Environment named `uat` or `prod`. Put that environment's secrets there. The command receives `IMAGE` as `ghcr.io/<owner>/<image>@sha256:…` and `ENVIRONMENT` as `uat` or `prod`. A digest tagged only by a pull request is rejected.
 
-## Prune
+### Prune
 
 Optional. Deletes old versions of an image and keeps the newest ones. Run it on a schedule from the consumer, so the package does not grow without limit. `keep` defaults to 10.
 
@@ -142,3 +162,54 @@ jobs:
 ```
 
 The package must already exist, so the first run waits until a pipeline has pushed an image. Keep enough versions that the digest you want to deploy is still there.
+
+## Inputs and outputs
+
+| Input | Workflow | Default | Purpose |
+| --- | --- | --- | --- |
+| `image_name` | all | required | Name under `ghcr.io/<owner>/` |
+| `dockerfile` | validation, CI | `Dockerfile` | Dockerfile path in the caller repository |
+| `context` | validation, CI | `.` | Docker build context |
+| `run_test` | validation, CI | `true` | Run `test_command` against the pushed image |
+| `test_command` | validation, CI | empty | Command for the test job. It sees `IMAGE` and `ENVIRONMENT` |
+| `run_deploy` | validation, CI | `true` | Run `deploy_command` after the tests |
+| `deploy_command` | validation, CI, CD | empty | Command that deploys the image. It sees `IMAGE` and `ENVIRONMENT` |
+| `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `uat` or `prod` |
+| `deploy_environment` | CI | empty | GitHub Environment for the deploy job. Falls back to `environment` |
+| `deploy_secrets` | CI | empty | Secret names passed to `deploy_command` |
+| `image_digest` | CD | required | `sha256:` and 64 hex characters from a main build |
+| `keep` | prune | `10` | Image versions to keep |
+
+Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
+
+## Versions and image tags
+
+The latest release is the newest git tag `vX.Y.Z`. The workflow reads the commit subjects since that tag. With no tag yet, the first version is `0.1.0`.
+
+| Commit subject | Bump |
+| --- | --- |
+| `fix:` | patch |
+| `feat:` | minor |
+| `feat!:` or a `BREAKING CHANGE` footer | major |
+| `docs:`, `test:`, `chore:`, `ref:`, `ci:` | none |
+
+A pull request is scored by its own commits, so its image shows the version the merge would produce. On `main` the same rules run against the commits just merged, and CI pushes the git tag when the number changes.
+
+| Event | Image tag |
+| --- | --- |
+| Pull request | `v<version>-pr<number>-<short-sha>` |
+| Merge to `main` | `v<version>-build<run-number>-<short-sha>` |
+
+## Checks in this repo
+
+Every pull request to Sirius runs the `Check` workflow:
+
+- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, and the result gate: `python3 -m unittest discover -s tests -v`.
+- **Policy check** with `python3 src/policy_check.py`. A remote action must be pinned to a 40-character commit SHA, each workflow must set its own permissions, and a run script must not read a secret.
+- **actionlint** over every workflow.
+
+The workflows live in `.github/workflows`, the scripts they run in `src`, and the unit tests in `tests`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
