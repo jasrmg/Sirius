@@ -1,0 +1,39 @@
+# tags and publishes a release when commits on main call for a new version
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    name: Task - Tag release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Task - Tag and publish the next version
+        run: |
+          current=$(python3 src/semver_calc.py --current)
+          version=$(python3 src/semver_calc.py)
+          if [ "$current" != "$version" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "v$version"
+            git push origin "v$version"
+            current=$version
+            echo "tagged v$version"
+          else
+            echo "version stays at $version"
+          fi
+          if [ -n "$current" ] && ! gh release view "v$current" >/dev/null 2>&1; then
+            gh release create "v$current" --title "v$current" --generate-notes
+          fi
