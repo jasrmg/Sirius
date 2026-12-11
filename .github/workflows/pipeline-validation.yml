@@ -29,6 +29,21 @@ on:
         required: false
         type: string
         default: ""
+      lint_command:
+        description: Command to run before the image is built. Empty skips the job
+        required: false
+        type: string
+        default: ""
+      scan_image:
+        description: Scan the pushed image and fail on fixed vulnerabilities at scan_severity
+        required: false
+        type: boolean
+        default: false
+      scan_severity:
+        description: Severities that fail the scan, separated by commas
+        required: false
+        type: string
+        default: "HIGH,CRITICAL"
       run_deploy:
         description: Run deploy_command after the image is pushed
         required: false
@@ -98,9 +113,25 @@ jobs:
             echo "image=$image"
           } >> "$GITHUB_OUTPUT"
 
+  lint:
+    name: Task - Lint
+    if: ${{ inputs.lint_command != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Task - Run lint command
+        env:
+          LINT_COMMAND: ${{ inputs.lint_command }}
+        run: bash -euo pipefail -c "$LINT_COMMAND"
+
   build:
     name: "Task - Build ${{ needs.version.outputs.tag }}"
-    needs: version
+    needs: [version, lint]
+    if: ${{ needs.version.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ needs.version.outputs.tag }}
@@ -131,10 +162,35 @@ jobs:
       - name: Task - Record image digest
         run: echo "${{ steps.push.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
 
+  scan:
+    name: Task - Scan image
+    needs: build
+    if: ${{ inputs.scan_image && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Task - Scan image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ needs.build.outputs.image }}
+          severity: ${{ inputs.scan_severity }}
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
   test:
     name: Task - Run tests
-    needs: build
-    if: inputs.run_test
+    needs: [build, scan]
+    if: ${{ inputs.run_test && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Task - Checkout caller
@@ -169,8 +225,8 @@ jobs:
   # A failed deploy stays visible and does not fail the workflow.
   deploy:
     name: "Task - Deploy to ${{ inputs.environment }}"
-    needs: [build, test]
-    if: ${{ inputs.run_deploy && needs.build.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    needs: [build, scan, test]
+    if: ${{ inputs.run_deploy && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:
@@ -201,7 +257,7 @@ jobs:
   # A skipped test counts as a pass for a required check, so this job fails when any job it waits on did not succeed.
   result:
     name: Task - Pipeline result
-    needs: [version, build, test]
+    needs: [version, lint, build, scan, test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -215,10 +271,16 @@ jobs:
       - name: Task - Check every job
         env:
           VERSION_RESULT: ${{ needs.version.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          SCAN_RESULT: ${{ needs.scan.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          LINT_COMMAND: ${{ inputs.lint_command }}
+          SCAN_IMAGE: ${{ inputs.scan_image }}
           RUN_TEST: ${{ inputs.run_test }}
         run: |
-          args=(version="$VERSION_RESULT" build="$BUILD_RESULT" test="$TEST_RESULT")
+          args=(version="$VERSION_RESULT" lint="$LINT_RESULT" build="$BUILD_RESULT" scan="$SCAN_RESULT" test="$TEST_RESULT")
+          if [ -z "$LINT_COMMAND" ]; then args+=(--may-skip lint); fi
+          if [ "$SCAN_IMAGE" != "true" ]; then args+=(--may-skip scan); fi
           if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi
           python3 sirius-template/src/gate_check.py "${args[@]}"
