@@ -13,6 +13,7 @@ Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deplo
 
 - **Versions from commits.** The next `X.Y.Z` comes from the conventional commit subjects since the latest `vX.Y.Z` tag. Nobody edits a version file.
 - **One image per run.** Every image tag carries the version, the pull request or build number, and the short commit. Tests and deploys use the image by digest.
+- **Lint and scan when the caller asks.** A lint command runs before the build. After the push, Trivy scans the image by digest and fails on high or critical vulnerabilities that already have a fix. Both stay off until the caller sets them.
 - **Promotion by digest.** CD deploys a digest that a main build pushed and rejects one that only a pull request built.
 - **A gate that skipped jobs cannot pass.** `Task - Pipeline result` fails when a build or test failed, even if a later job was skipped.
 - **Deploy secrets by name.** The caller lists secret names, the deploy job reads them from a GitHub Environment, and the values are never printed.
@@ -96,7 +97,7 @@ Put the deploy secrets in that GitHub Environment. List their names in `deploy_s
 
 #### Pipeline result
 
-The validation and CI templates end with a job named `Task - Pipeline result`. In validation it waits on the version, build, and test jobs. In CI it also waits on deploy and tag. It fails when any of them did not succeed. A skipped job passes only when it is allowed to skip: the tag job when the version did not change, and test or deploy when `run_test` or `run_deploy` is `false`.
+The validation and CI templates end with a job named `Task - Pipeline result`. In validation it waits on the version, lint, build, scan, and test jobs. In CI it also waits on deploy and tag. It fails when any of them did not succeed. A skipped job passes only when it is allowed to skip: the tag job when the version did not change, lint when `lint_command` is empty, scan when `scan_image` is `false`, and test or deploy when `run_test` or `run_deploy` is `false`.
 
 GitHub treats a skipped required check as a pass, so without this job a failed build would let a skipped test through. Require `<caller job> / Task - Pipeline result` in a branch ruleset instead of the other task names.
 
@@ -173,6 +174,9 @@ The package must already exist, so the first run waits until a pipeline has push
 | `context` | validation, CI | `.` | Docker build context |
 | `run_test` | validation, CI | `true` | Run `test_command` against the pushed image |
 | `test_command` | validation, CI | empty | Command for the test job. It sees `IMAGE` and `ENVIRONMENT` |
+| `lint_command` | validation, CI | empty | Command run before the build. Empty skips the job |
+| `scan_image` | validation, CI | `false` | Scan the pushed image with Trivy |
+| `scan_severity` | validation, CI | `HIGH,CRITICAL` | Severities that fail the scan. Unfixed vulnerabilities are ignored |
 | `run_deploy` | validation, CI | `true` | Run `deploy_command` after the tests |
 | `deploy_command` | validation, CI, CD | empty | Command that deploys the image. It sees `IMAGE` and `ENVIRONMENT` |
 | `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `uat` or `prod` |

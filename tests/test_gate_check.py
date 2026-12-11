@@ -19,6 +19,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(len(found), 2)
         self.assertIn("build finished as failure", found)
 
+    def test_lint_and_scan_skip_only_when_allowed(self):
+        results = {"lint": "skipped", "build": "success", "scan": "skipped", "test": "success"}
+        self.assertEqual(problems(results, {"lint", "scan"}), [])
+        self.assertIn("scan finished as skipped", problems(results, {"lint"}))
+        self.assertIn("lint finished as failure", problems({**results, "lint": "failure"}, {"scan"}))
+
     def test_skipped_passes_only_when_allowed(self):
         results = {"build": "success", "test": "skipped"}
         self.assertEqual(problems(results, {"test"}), [])
