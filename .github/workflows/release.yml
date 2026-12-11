@@ -21,6 +21,8 @@ jobs:
           fetch-tags: true
 
       - name: Task - Tag and publish the next version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           current=$(python3 src/semver_calc.py --current)
           version=$(python3 src/semver_calc.py)
