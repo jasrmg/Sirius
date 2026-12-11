@@ -200,7 +200,7 @@ The latest release is the newest git tag `vX.Y.Z`. The workflow reads the commit
 
 The types follow [Conventional Commits](https://www.conventionalcommits.org/). `ref:` still works as a short form of `refactor:`. A subject that matches none of these gives no bump.
 
-A pull request is scored by its own commits, so its image shows the version the merge would produce. On `main` the same rules run against the commits just merged, and CI pushes the git tag when the number changes.
+A pull request is scored by its own commits, so its image shows the version the merge would produce. On `main` the same rules run against the commits just merged, and CI pushes the git tag when the number changes. Sirius uses those rules on its own `main` too: a push tags and publishes the next release when the commits call for one, and a `docs`, `ci`, or `chore` merge leaves the version where it is.
 
 | Event | Image tag |
 | --- | --- |
