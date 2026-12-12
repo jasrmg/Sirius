@@ -5,10 +5,41 @@ name: Validation
 on:
   workflow_call:
     inputs:
-      image_name:
-        description: Image name under ghcr.io/<owner>/
-        required: true
+      build:
+        description: container runs the image jobs. android builds a Flutter apk and uploads it
+        required: false
         type: string
+        default: container
+      image_name:
+        description: Image name under ghcr.io/<owner>/. Required when build is container
+        required: false
+        type: string
+        default: ""
+      flavor:
+        description: Flavor passed to the Flutter build when build is android
+        required: false
+        type: string
+        default: ""
+      firebase_app_id:
+        description: Firebase Android app id when build is android
+        required: false
+        type: string
+        default: ""
+      tester_group:
+        description: Firebase App Distribution group when build is android
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: Notes sent with the Android upload. Empty uses the latest commit subject
+        required: false
+        type: string
+        default: ""
+      flutter_version:
+        description: Flutter SDK version when build is android
+        required: false
+        type: string
+        default: "3.38.7"
       dockerfile:
         description: Dockerfile path in the caller repository
         required: false
@@ -59,6 +90,10 @@ on:
         required: false
         type: string
         default: dev
+    secrets:
+      FIREBASE_SERVICE_ACCOUNT:
+        description: Service account JSON used when build is android
+        required: false
     outputs:
       tag:
         description: Image tag, such as v0.1.0-pr123-abcdef0
@@ -73,10 +108,12 @@ on:
 permissions:
   contents: read
   packages: write
+  actions: write
 
 jobs:
   version:
     name: Task - Calculate image tag
+    if: ${{ inputs.build == 'container' }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -104,6 +141,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ -z "$IMAGE_NAME" ]; then
+            echo "Pass image_name when build is container." >&2
+            exit 1
+          fi
           version=$(python3 sirius-template/src/semver_calc.py)
           tag=$(python3 sirius-template/src/semver_calc.py --event pr --number "$PR_NUMBER" --sha "$HEAD_SHA")
           image=$(printf '%s/%s' "$OWNER" "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
@@ -115,7 +156,7 @@ jobs:
 
   lint:
     name: Task - Lint
-    if: ${{ inputs.lint_command != '' }}
+    if: ${{ inputs.build == 'container' && inputs.lint_command != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Task - Checkout caller
@@ -131,7 +172,7 @@ jobs:
   build:
     name: "Task - Build ${{ needs.version.outputs.tag }}"
     needs: [version, lint]
-    if: ${{ needs.version.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
+    if: ${{ inputs.build == 'container' && needs.version.result == 'success' && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ needs.version.outputs.tag }}
@@ -165,7 +206,7 @@ jobs:
   scan:
     name: Task - Scan image
     needs: build
-    if: ${{ inputs.scan_image && needs.build.result == 'success' }}
+    if: ${{ inputs.build == 'container' && inputs.scan_image && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Task - Log in to GHCR
@@ -190,7 +231,7 @@ jobs:
   test:
     name: Task - Run tests
     needs: [build, scan]
-    if: ${{ inputs.run_test && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
+    if: ${{ inputs.build == 'container' && inputs.run_test && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Task - Checkout caller
@@ -226,7 +267,7 @@ jobs:
   deploy:
     name: "Task - Deploy to ${{ inputs.environment }}"
     needs: [build, scan, test]
-    if: ${{ inputs.run_deploy && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    if: ${{ inputs.build == 'container' && inputs.run_deploy && needs.build.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:
@@ -254,10 +295,157 @@ jobs:
           fi
           bash -euo pipefail -c "$DEPLOY_COMMAND"
 
+  apk:
+    name: "Task - Build ${{ inputs.flavor }} apk"
+    if: ${{ inputs.build == 'android' }}
+    runs-on: ubuntu-latest
+    outputs:
+      apk: ${{ steps.apk.outputs.apk }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Checkout distribution scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Check the distribution request
+        id: apk
+        env:
+          FLAVOR: ${{ inputs.flavor }}
+          APP_ID: ${{ inputs.firebase_app_id }}
+          GROUP: ${{ inputs.tester_group }}
+        run: |
+          apk=$(python3 sirius-template/src/android_dist.py --flavor "$FLAVOR" --app-id "$APP_ID" --group "$GROUP")
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Task - Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ inputs.flutter_version }}
+          cache: true
+
+      - name: Task - Install Android NDK 28.2.13676358
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            echo "sdkmanager was not found at $sdkmanager" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          set -o pipefail
+          "$sdkmanager" "platforms;android-36" "ndk;28.2.13676358"
+
+      - name: Task - Use Java 17
+        run: |
+          set -euo pipefail
+          java_home="${JAVA_HOME_17_X64:-}"
+          if [ ! -x "$java_home/bin/java" ]; then
+            echo "Java 17 was not found on this runner" >&2
+            exit 1
+          fi
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+          "$java_home/bin/java" -version
+
+      - name: Task - Build the apk
+        env:
+          FLAVOR: ${{ inputs.flavor }}
+        run: flutter build apk --release --flavor "$FLAVOR" --dart-define=FLAVOR="$FLAVOR"
+
+      - name: Task - Upload the apk
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-apk
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 1
+
+  apk-test:
+    name: Task - Test apk
+    needs: apk
+    if: ${{ inputs.build == 'android' && inputs.run_test && needs.apk.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ inputs.flutter_version }}
+          cache: true
+
+      - name: Task - Run flutter test
+        run: flutter test
+
+  apk-upload:
+    name: "Task - Upload to ${{ inputs.tester_group }}"
+    needs: [apk, apk-test]
+    if: ${{ inputs.build == 'android' && needs.apk.result == 'success' && (needs['apk-test'].result == 'success' || needs['apk-test'].result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Checkout distribution scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Download the apk
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk
+          path: build/app/outputs/flutter-apk
+
+      - name: Task - Write the service account
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          CREDENTIALS_PATH: ${{ runner.temp }}/firebase-service-account.json
+        run: python3 sirius-template/src/firebase_account.py
+
+      - name: Task - Upload the build
+        env:
+          APK: ${{ needs.apk.outputs.apk }}
+          APP_ID: ${{ inputs.firebase_app_id }}
+          GROUP: ${{ inputs.tester_group }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          CREDENTIALS_PATH: ${{ runner.temp }}/firebase-service-account.json
+        run: |
+          set -euo pipefail
+          notes="$RELEASE_NOTES"
+          if [ -z "$notes" ]; then
+            notes=$(git log -1 --format=%s)
+          fi
+          apk=$(find build -type f -name "$(basename "$APK")" -print -quit)
+          if [ -z "$apk" ]; then
+            echo "apk was not downloaded" >&2
+            exit 1
+          fi
+          export GOOGLE_APPLICATION_CREDENTIALS="$CREDENTIALS_PATH"
+          npx --yes firebase-tools@15.39.0 appdistribution:distribute "$apk" \
+            --app "$APP_ID" \
+            --groups "$GROUP" \
+            --release-notes "$notes"
+
   # A skipped test counts as a pass for a required check, so this job fails when any job it waits on did not succeed.
   result:
     name: Task - Pipeline result
-    needs: [version, lint, build, scan, test]
+    needs: [version, lint, build, scan, test, apk, apk-test, apk-upload]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -275,12 +463,26 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           SCAN_RESULT: ${{ needs.scan.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          APK_RESULT: ${{ needs.apk.result }}
+          APK_TEST_RESULT: ${{ needs['apk-test'].result }}
+          APK_UPLOAD_RESULT: ${{ needs['apk-upload'].result }}
           LINT_COMMAND: ${{ inputs.lint_command }}
           SCAN_IMAGE: ${{ inputs.scan_image }}
           RUN_TEST: ${{ inputs.run_test }}
+          BUILD_TARGET: ${{ inputs.build }}
         run: |
-          args=(version="$VERSION_RESULT" lint="$LINT_RESULT" build="$BUILD_RESULT" scan="$SCAN_RESULT" test="$TEST_RESULT")
-          if [ -z "$LINT_COMMAND" ]; then args+=(--may-skip lint); fi
-          if [ "$SCAN_IMAGE" != "true" ]; then args+=(--may-skip scan); fi
-          if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi
+          case "$BUILD_TARGET" in
+            container|android) ;;
+            *) echo "build must be container or android" >&2; exit 1 ;;
+          esac
+          args=(version="$VERSION_RESULT" lint="$LINT_RESULT" build="$BUILD_RESULT" scan="$SCAN_RESULT" test="$TEST_RESULT" apk="$APK_RESULT" apk-test="$APK_TEST_RESULT" apk-upload="$APK_UPLOAD_RESULT")
+          if [ "$BUILD_TARGET" = "android" ]; then
+            args+=(--may-skip version --may-skip lint --may-skip build --may-skip scan --may-skip test)
+            if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip apk-test); fi
+          else
+            args+=(--may-skip apk --may-skip apk-test --may-skip apk-upload)
+            if [ -z "$LINT_COMMAND" ]; then args+=(--may-skip lint); fi
+            if [ "$SCAN_IMAGE" != "true" ]; then args+=(--may-skip scan); fi
+            if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi
+          fi
           python3 sirius-template/src/gate_check.py "${args[@]}"

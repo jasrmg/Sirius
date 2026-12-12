@@ -7,6 +7,8 @@
 
 Sirius is a set of reusable GitHub Actions workflows for container apps. An app repository keeps its Dockerfile, a test command, and a few short caller files. Sirius works out the version, builds and pushes the image to GitHub Container Registry, runs the tests against that image, deploys, and tags the release.
 
+An Android app calls a separate workflow. It builds a Flutter apk for one flavor, runs `flutter test`, and uploads that apk to Firebase App Distribution.
+
 Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
 
 ## What it does
@@ -19,6 +21,7 @@ Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deplo
 - **Deploy secrets by name.** The caller lists secret names, the deploy job reads them from a GitHub Environment, and the values are never printed.
 - **Pinned and checked.** Every pull request to this repository runs the unit tests, actionlint, and a policy check that rejects an action not pinned to a commit SHA.
 - **Pruning.** A weekly workflow deletes old images and keeps the newest ones.
+- **Android when the caller asks.** Validation, CI, and CD take `build: android`. The image jobs stay off and the apk jobs run. Leave `build` unset and the image jobs run as before.
 
 ## Add it to an app repo
 
@@ -165,14 +168,47 @@ jobs:
 
 The package must already exist, so the first run waits until a pipeline has pushed an image. Keep enough versions that the digest you want to deploy is still there.
 
+### Android
+
+Set `build: android` on the validation, CI, or CD caller. The image jobs skip. The workflow builds a Flutter apk for `flavor`, runs `flutter test` when `run_test` is true, and uploads the apk to `tester_group`. `release_notes` defaults to the latest commit subject. CD uploads the apk and does not run the test.
+
+Put the service account JSON in a repository secret named `FIREBASE_SERVICE_ACCOUNT` and pass that secret to the job. The workflow writes it to a file for the Firebase CLI and does not print it. A caller that leaves `build` unset keeps the container jobs and does not need this secret.
+
+```yaml
+name: Validation
+run-name: PR ${{ github.event.pull_request.number }} • ${{ github.event.pull_request.title }}
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  validate:
+    uses: jasrmg/Sirius/.github/workflows/pipeline-validation.yml@<sha>
+    with:
+      build: android
+      flavor: dev
+      firebase_app_id: "1:000000000000:android:abcdef0123456789"
+      tester_group: my-dev
+    secrets:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+```
+
+CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipeline-cd.yml` with `uat` or `prod`. Require `<caller job> / Task - Pipeline result` in a branch ruleset. For an android run the gate waits on the apk build, the apk test, and the upload, and it allows the image jobs to stay skipped.
+
 ## Inputs and outputs
 
 | Input | Workflow | Default | Purpose |
 | --- | --- | --- | --- |
-| `image_name` | all | required | Name under `ghcr.io/<owner>/` |
+| `build` | validation, CI, CD | `container` | `container` runs the image jobs. `android` runs the apk jobs |
+| `image_name` | validation, CI, CD, prune | empty | Name under `ghcr.io/<owner>/`. Required when `build` is `container` |
 | `dockerfile` | validation, CI | `Dockerfile` | Dockerfile path in the caller repository |
 | `context` | validation, CI | `.` | Docker build context |
-| `run_test` | validation, CI | `true` | Run `test_command` against the pushed image |
+| `run_test` | validation, CI | `true` | Run `test_command` for a container build, or `flutter test` for an android build |
 | `test_command` | validation, CI | empty | Command for the test job. It sees `IMAGE` and `ENVIRONMENT` |
 | `lint_command` | validation, CI | empty | Command run before the build. Empty skips the job |
 | `scan_image` | validation, CI | `false` | Scan the pushed image with Trivy |
@@ -182,8 +218,13 @@ The package must already exist, so the first run waits until a pipeline has push
 | `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `uat` or `prod` |
 | `deploy_environment` | CI | empty | GitHub Environment for the deploy job. Falls back to `environment` |
 | `deploy_secrets` | CI | empty | Secret names passed to `deploy_command` |
-| `image_digest` | CD | required | `sha256:` and 64 hex characters from a main build |
+| `image_digest` | CD | empty | `sha256:` and 64 hex characters from a main build. Required when `build` is `container` |
 | `keep` | prune | `10` | Image versions to keep |
+| `flavor` | validation, CI, CD | empty | Flavor passed to `flutter build` when `build` is `android` |
+| `firebase_app_id` | validation, CI, CD | empty | Firebase Android app id for that flavor |
+| `tester_group` | validation, CI, CD | empty | App Distribution group that receives the apk |
+| `release_notes` | validation, CI, CD | empty | Android upload notes. Empty uses the latest commit subject |
+| `flutter_version` | validation, CI, CD | `3.38.7` | Flutter SDK version for an android build |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
 
@@ -211,7 +252,7 @@ A pull request is scored by its own commits, so its image shows the version the 
 
 Every pull request to Sirius runs the `Check` workflow:
 
-- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, and the result gate: `python3 -m unittest discover -s tests -v`.
+- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, the result gate, the Android distribution check, and the Firebase service account writer: `python3 -m unittest discover -s tests -v`.
 - **Policy check** with `python3 src/policy_check.py`. A remote action must be pinned to a 40-character commit SHA, each workflow must set its own permissions, and a run script must not read a secret.
 - **actionlint** over every workflow.
 
