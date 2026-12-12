@@ -477,10 +477,10 @@ jobs:
           esac
           args=(version="$VERSION_RESULT" lint="$LINT_RESULT" build="$BUILD_RESULT" scan="$SCAN_RESULT" test="$TEST_RESULT" apk="$APK_RESULT" apk-test="$APK_TEST_RESULT" apk-upload="$APK_UPLOAD_RESULT")
           if [ "$BUILD_TARGET" = "android" ]; then
-            args+=(--may-skip version lint build scan test)
+            args+=(--may-skip version --may-skip lint --may-skip build --may-skip scan --may-skip test)
             if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip apk-test); fi
           else
-            args+=(--may-skip apk apk-test apk-upload)
+            args+=(--may-skip apk --may-skip apk-test --may-skip apk-upload)
             if [ -z "$LINT_COMMAND" ]; then args+=(--may-skip lint); fi
             if [ "$SCAN_IMAGE" != "true" ]; then args+=(--may-skip scan); fi
             if [ "$RUN_TEST" != "true" ]; then args+=(--may-skip test); fi

@@ -269,6 +269,6 @@ jobs:
           if [ "$BUILD_TARGET" = "android" ]; then
             args+=(--may-skip deploy)
           else
-            args+=(--may-skip apk apk-upload)
+            args+=(--may-skip apk --may-skip apk-upload)
           fi
           python3 sirius-template/src/gate_check.py "${args[@]}"
