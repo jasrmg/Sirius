@@ -384,6 +384,19 @@ jobs:
           flutter-version: ${{ inputs.flutter_version }}
           cache: true
 
+      - name: Task - Install Android NDK 28.2.13676358
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            echo "sdkmanager was not found at $sdkmanager" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          set -o pipefail
+          "$sdkmanager" "platforms;android-36" "ndk;28.2.13676358"
+
       - name: Task - Build the apk
         env:
           FLAVOR: ${{ inputs.flavor }}
