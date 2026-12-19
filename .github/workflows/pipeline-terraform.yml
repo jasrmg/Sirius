@@ -69,7 +69,7 @@ jobs:
             exit 1
           fi
           version=$(tr -d '[:space:]' < "$VERSION_FILE")
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "$VERSION_FILE must hold one version, such as 1.17.3." >&2
             exit 1
           fi
