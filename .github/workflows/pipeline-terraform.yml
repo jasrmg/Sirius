@@ -1,0 +1,197 @@
+# runs the offline terraform checks, the caller sets the run title: PR <number> • <pull request title>
+
+name: Terraform
+
+on:
+  workflow_call:
+    inputs:
+      terraform_version_file:
+        description: File in the caller repository that holds the Terraform version, such as 1.17.3
+        required: false
+        type: string
+        default: .terraform-version
+      tflint_version:
+        description: TFLint version to install
+        required: false
+        type: string
+        default: v0.66.0
+      tflint_config:
+        description: TFLint config file in the caller repository
+        required: false
+        type: string
+        default: .tflint.hcl
+      run_scan:
+        description: Scan the Terraform configuration and fail on findings at scan_severity
+        required: false
+        type: boolean
+        default: true
+      scan_severity:
+        description: Severities that fail the scan, separated by commas
+        required: false
+        type: string
+        default: "HIGH,CRITICAL"
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+
+jobs:
+  discover:
+    name: Task - Find Terraform folders
+    runs-on: ubuntu-latest
+    outputs:
+      dirs: ${{ steps.find.outputs.dirs }}
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Checkout discovery script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Read the Terraform version and list the folders
+        id: find
+        env:
+          VERSION_FILE: ${{ inputs.terraform_version_file }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$VERSION_FILE" ]; then
+            echo "$VERSION_FILE was not found in the caller repository." >&2
+            exit 1
+          fi
+          version=$(tr -d '[:space:]' < "$VERSION_FILE")
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "$VERSION_FILE must hold one version, such as 1.17.3." >&2
+            exit 1
+          fi
+          dirs=$(python3 sirius-template/src/tf_dirs.py)
+          if [ "$dirs" = "[]" ]; then
+            echo "No Terraform files were found." >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "dirs=$dirs"
+          } >> "$GITHUB_OUTPUT"
+          echo "Terraform $version, folders: $dirs" >> "$GITHUB_STEP_SUMMARY"
+
+  format:
+    name: Task - Check formatting (Terraform)
+    needs: discover
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.discover.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Check formatting
+        run: terraform fmt -check -recursive -diff
+
+  check:
+    name: "Task - Check ${{ matrix.directory }} (Terraform, TFLint)"
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ${{ fromJSON(needs.discover.outputs.dirs) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.discover.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ inputs.tflint_version }}
+
+      - name: Task - Install the TFLint plugins
+        env:
+          TFLINT_CONFIG: ${{ github.workspace }}/${{ inputs.tflint_config }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tflint --init --config="$TFLINT_CONFIG"
+
+      - name: Task - Initialize without a backend
+        run: terraform init -backend=false -input=false
+
+      - name: Task - Validate
+        run: terraform validate
+
+      - name: Task - Lint
+        env:
+          TFLINT_CONFIG: ${{ github.workspace }}/${{ inputs.tflint_config }}
+        run: tflint --config="$TFLINT_CONFIG"
+
+      - name: Task - Run the tests
+        run: terraform test
+
+  scan:
+    name: Task - Scan configuration (Trivy)
+    if: ${{ inputs.run_scan }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Scan configuration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: ${{ inputs.scan_severity }}
+          exit-code: "1"
+          format: table
+
+  # a skipped scan counts as a pass for a required check, so this job fails when any job it waits on did not succeed
+  result:
+    name: Task - Pipeline result
+    needs: [discover, format, check, scan]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Checkout gate script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Check every job
+        env:
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          FORMAT_RESULT: ${{ needs.format.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          SCAN_RESULT: ${{ needs.scan.result }}
+          RUN_SCAN: ${{ inputs.run_scan }}
+        run: |
+          args=(discover="$DISCOVER_RESULT" format="$FORMAT_RESULT" check="$CHECK_RESULT" scan="$SCAN_RESULT")
+          if [ "$RUN_SCAN" != "true" ]; then args+=(--may-skip scan); fi
+          python3 sirius-template/src/gate_check.py "${args[@]}"
