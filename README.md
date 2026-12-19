@@ -9,6 +9,8 @@ Sirius is a set of reusable GitHub Actions workflows for container apps. An app 
 
 An Android app calls a separate workflow. It builds a Flutter apk for one flavor, runs `flutter test`, and uploads that apk to Firebase App Distribution.
 
+A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. None of it needs a cloud account.
+
 Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
 
 ## What it does
@@ -200,6 +202,35 @@ jobs:
 
 CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipeline-cd.yml` with `uat` or `prod`. Require `<caller job> / Task - Pipeline result` in a branch ruleset. For an android run the gate waits on the apk build, the apk test, and the upload, and it allows the image jobs to stay skipped.
 
+### Terraform
+
+Call `pipeline-terraform.yml` from a pull request. The workflow reads the Terraform version from `terraform_version_file`, because `hashicorp/setup-terraform` installs the latest release unless it is told a version. It then lists every folder that holds a `.tf` file and skips hidden folders such as `.terraform`. A new module is checked without editing the caller.
+
+- `format` runs `terraform fmt -check -recursive` over the repository.
+- `check` runs once for each folder: `terraform init -backend=false`, `terraform validate`, `tflint` with the config in `tflint_config`, and `terraform test`.
+- `scan` runs a Trivy configuration scan and fails on findings at `scan_severity`.
+- `Task - Pipeline result` fails when any of them did not succeed. The workflow also fails when the version file is missing or the repository has no Terraform files, so an empty check cannot pass.
+
+The jobs use no cloud credentials. A `terraform test` that needs a real provider fails, so tests use `mock_provider`. Plan and apply are not part of this workflow.
+
+```yaml
+name: Validation
+run-name: PR ${{ github.event.pull_request.number }} • ${{ github.event.pull_request.title }}
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: jasrmg/Sirius/.github/workflows/pipeline-terraform.yml@<sha>
+```
+
+Require `validate / Task - Pipeline result` in a branch ruleset.
+
 ## Inputs and outputs
 
 | Input | Workflow | Default | Purpose |
@@ -212,7 +243,7 @@ CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipel
 | `test_command` | validation, CI | empty | Command for the test job. It sees `IMAGE` and `ENVIRONMENT` |
 | `lint_command` | validation, CI | empty | Command run before the build. Empty skips the job |
 | `scan_image` | validation, CI | `false` | Scan the pushed image with Trivy |
-| `scan_severity` | validation, CI | `HIGH,CRITICAL` | Severities that fail the scan. Unfixed vulnerabilities are ignored |
+| `scan_severity` | validation, CI, terraform | `HIGH,CRITICAL` | Severities that fail the scan. An image scan ignores unfixed vulnerabilities |
 | `run_deploy` | validation, CI | `true` | Run `deploy_command` after the tests |
 | `deploy_command` | validation, CI, CD | empty | Command that deploys the image. It sees `IMAGE` and `ENVIRONMENT` |
 | `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `uat` or `prod` |
@@ -225,6 +256,10 @@ CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipel
 | `tester_group` | validation, CI, CD | empty | App Distribution group that receives the apk |
 | `release_notes` | validation, CI, CD | empty | Android upload notes. Empty uses the latest commit subject |
 | `flutter_version` | validation, CI, CD | `3.38.7` | Flutter SDK version for an android build |
+| `terraform_version_file` | terraform | `.terraform-version` | File in the caller repository that holds the Terraform version |
+| `tflint_version` | terraform | `v0.66.0` | TFLint version to install |
+| `tflint_config` | terraform | `.tflint.hcl` | TFLint config file in the caller repository |
+| `run_scan` | terraform | `true` | Scan the Terraform configuration with Trivy |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
 
@@ -252,7 +287,7 @@ A pull request is scored by its own commits, so its image shows the version the 
 
 Every pull request to Sirius runs the `Check` workflow:
 
-- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, the result gate, the Android distribution check, and the Firebase service account writer: `python3 -m unittest discover -s tests -v`.
+- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, the result gate, the Android distribution check, the Firebase service account writer, and the Terraform folder finder: `python3 -m unittest discover -s tests -v`.
 - **Policy check** with `python3 src/policy_check.py`. A remote action must be pinned to a 40-character commit SHA, each workflow must set its own permissions, and a run script must not read a secret.
 - **actionlint** over every workflow.
 
