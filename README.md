@@ -9,7 +9,7 @@ Sirius is a set of reusable GitHub Actions workflows for container apps. An app 
 
 An Android app calls a separate workflow. It builds a Flutter apk for one flavor, runs `flutter test`, and uploads that apk to Firebase App Distribution.
 
-A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. None of it needs a cloud account.
+A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. Those checks need no cloud account. When the caller turns Azure on, the same workflow logs in with GitHub OIDC, plans on a pull request, updates one plan comment on each push, and applies on `main`.
 
 Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
 
@@ -211,7 +211,11 @@ Call `pipeline-terraform.yml` from a pull request. The workflow reads the Terraf
 - `scan` runs a Trivy configuration scan and fails on findings at `scan_severity`.
 - `Task - Pipeline result` fails when any of them did not succeed. The workflow also fails when the version file is missing or the repository has no Terraform files, so an empty check cannot pass.
 
-The jobs use no cloud credentials. A `terraform test` that needs a real provider fails, so tests use `mock_provider`. Plan and apply are not part of this workflow.
+The offline jobs use no cloud credentials. A `terraform test` that needs a real provider fails, so tests use `mock_provider`. `run_azure` defaults to `false`, so a caller that leaves it unset keeps the offline path.
+
+When `run_azure` is `true`, the caller lists the root folders in `azure_directories`. Modules are refused. The workflow logs in with `azure/login` and GitHub OIDC, then runs `terraform init` against an Azure Storage backend. Each listed folder needs a `backend "azurerm"` block. On a pull request it plans those folders and writes one comment, found later by `comment_marker` and updated on the next push. Fork pull requests skip the Azure jobs. On a push to `main` it plans again and applies, in a GitHub Environment named by `apply_environment`. `state_key` overrides the default `<directory>.tfstate` blob name and is allowed only with one directory, so a later preview workflow can keep one state per pull request. Secret names in `tf_var_secrets` are copied to `TF_VAR_` variables and never printed. The caller grants `id-token: write` and `pull-requests: write` as well as `contents: read`, and passes secrets with `secrets: inherit` when `tf_var_secrets` is set.
+
+`Task - Pipeline result` still waits only on the offline jobs. Leave the Azure jobs out of the required check until they have passed once.
 
 ```yaml
 name: Validation
@@ -223,6 +227,8 @@ on:
 
 permissions:
   contents: read
+  id-token: write
+  pull-requests: write
 
 jobs:
   validate:
@@ -260,6 +266,18 @@ Require `validate / Task - Pipeline result` in a branch ruleset.
 | `tflint_version` | terraform | `v0.66.0` | TFLint version to install |
 | `tflint_config` | terraform | `.tflint.hcl` | TFLint config file in the caller repository |
 | `run_scan` | terraform | `true` | Scan the Terraform configuration with Trivy |
+| `run_azure` | terraform | `false` | Log in to Azure, plan on a pull request, and apply on `main` |
+| `azure_directories` | terraform | empty | Root folders to plan or apply, separated by commas |
+| `azure_client_id` | terraform | empty | Application client id for GitHub OIDC login |
+| `azure_tenant_id` | terraform | empty | Microsoft Entra tenant id for GitHub OIDC login |
+| `azure_subscription_id` | terraform | empty | Azure subscription id for GitHub OIDC login |
+| `backend_resource_group` | terraform | empty | Resource group of the state storage account |
+| `backend_storage_account` | terraform | empty | Storage account that holds Terraform state |
+| `backend_container` | terraform | `tfstate` | Blob container that holds Terraform state |
+| `state_key` | terraform | empty | Optional state blob name. Empty uses `<directory>.tfstate` |
+| `comment_marker` | terraform | `sirius-terraform-plan` | Marker for the one pull request comment that is updated |
+| `tf_var_secrets` | terraform | empty | Secret names copied to `TF_VAR_` variables |
+| `apply_environment` | terraform | `terraform` | GitHub Environment for the apply job on `main` |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
 
@@ -287,7 +305,7 @@ A pull request is scored by its own commits, so its image shows the version the 
 
 Every pull request to Sirius runs the `Check` workflow:
 
-- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, the result gate, the Android distribution check, the Firebase service account writer, and the Terraform folder finder: `python3 -m unittest discover -s tests -v`.
+- **Unit tests** for the version calculator, the digest check, the policy check, the deploy-secrets script, the result gate, the Android distribution check, the Firebase service account writer, the Terraform folder finder, and the Azure plan helpers: `python3 -m unittest discover -s tests -v`.
 - **Policy check** with `python3 src/policy_check.py`. A remote action must be pinned to a 40-character commit SHA, each workflow must set its own permissions, and a run script must not read a secret.
 - **actionlint** over every workflow.
 
