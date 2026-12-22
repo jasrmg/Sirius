@@ -213,7 +213,9 @@ Call `pipeline-terraform.yml` from a pull request. The workflow reads the Terraf
 
 The offline jobs use no cloud credentials. A `terraform test` that needs a real provider fails, so tests use `mock_provider`. `run_azure` defaults to `false`, so a caller that leaves it unset keeps the offline path.
 
-When `run_azure` is `true`, the caller lists the root folders in `azure_directories`. Modules are refused. The workflow logs in with `azure/login` and GitHub OIDC, then runs `terraform init` against an Azure Storage backend. Each listed folder needs a `backend "azurerm"` block. On a pull request it plans those folders and writes one comment, found later by `comment_marker` and updated on the next push. Fork pull requests skip the Azure jobs. On a push to `main` it plans again and applies, in a GitHub Environment named by `apply_environment`. `state_key` overrides the default `<directory>.tfstate` blob name and is allowed only with one directory, so a later preview workflow can keep one state per pull request. Secret names in `tf_var_secrets` are copied to `TF_VAR_` variables and never printed. The caller grants `id-token: write` and `pull-requests: write` as well as `contents: read`, and passes secrets with `secrets: inherit` when `tf_var_secrets` is set.
+When `run_azure` is `true`, the caller lists the root folders in `azure_directories`. Modules are refused. The workflow logs in with `azure/login` and GitHub OIDC, then runs `terraform init` against an Azure Storage backend. Each listed folder needs a `backend "azurerm"` block. On a pull request it plans those folders and writes one comment, found later by `comment_marker` and updated on the next push. Fork pull requests skip the Azure jobs. On a push to `main` it plans again and applies, in a GitHub Environment named by `apply_environment`. `state_key` overrides the default `<directory>.tfstate` blob name and is allowed only with one directory, so a later preview workflow can keep one state per pull request. Names in `tf_var_secrets` are copied to `TF_VAR_` variables and never printed. Write each name the way the Terraform variable is spelled. GitHub stores secret names in upper case, so the workflow ignores case when it finds the secret and keeps your spelling for Terraform. Pass secrets with `secrets: inherit` when `tf_var_secrets` is set.
+
+The caller grants `contents: read`, `id-token: write` and `pull-requests: write`, even when `run_azure` is `false`, because GitHub checks the permissions of every job in a called workflow before it starts any of them. Inside the workflow only `plan` and `apply` receive `id-token: write`, and only `comment` receives `pull-requests: write`. The offline jobs get a read-only token.
 
 `Task - Pipeline result` still waits only on the offline jobs. Leave the Azure jobs out of the required check until they have passed once.
 
@@ -276,7 +278,7 @@ Require `validate / Task - Pipeline result` in a branch ruleset.
 | `backend_container` | terraform | `tfstate` | Blob container that holds Terraform state |
 | `state_key` | terraform | empty | Optional state blob name. Empty uses `<directory>.tfstate` |
 | `comment_marker` | terraform | `sirius-terraform-plan` | Marker for the one pull request comment that is updated |
-| `tf_var_secrets` | terraform | empty | Secret names copied to `TF_VAR_` variables |
+| `tf_var_secrets` | terraform | empty | Terraform variable names filled from secrets of the same name |
 | `apply_environment` | terraform | `terraform` | GitHub Environment for the apply job on `main` |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.

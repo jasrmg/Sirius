@@ -1,9 +1,10 @@
 """copy named secrets into TF_VAR_ environment variables for terraform"""
 
+import json
 import os
 import sys
 
-from deploy_vars import parse_names, select, write_env
+from deploy_vars import NAME, RESERVED_PREFIXES, parse_names, write_env
 
 
 def tf_var_name(name):
@@ -11,6 +12,23 @@ def tf_var_name(name):
     if name.startswith("TF_VAR_"):
         return name
     return f"TF_VAR_{name}"
+
+
+def select_tf_vars(secrets, names):
+    """match secret names without case and keep the caller's spelling for terraform"""
+    by_upper = {key.upper(): value for key, value in secrets.items()}
+    values = {}
+    errors = []
+    for name in names:
+        if not NAME.fullmatch(name):
+            errors.append(f"{name}: not a valid variable name")
+        elif name.upper().startswith(RESERVED_PREFIXES):
+            errors.append(f"{name}: this name is reserved")
+        elif not by_upper.get(name.upper()):
+            errors.append(f"{name}: no secret with this name has a value")
+        else:
+            values[tf_var_name(name)] = by_upper[name.upper()]
+    return values, errors
 
 
 def main(environ=None):
@@ -24,19 +42,16 @@ def main(environ=None):
         sys.stderr.write("GITHUB_ENV is not set\n")
         return 1
     try:
-        import json
-
         secrets = json.loads(environ.get("SECRETS_JSON") or "{}")
     except json.JSONDecodeError:
         sys.stderr.write("SECRETS_JSON is not valid JSON\n")
         return 1
-    values, errors = select(secrets, names)
+    values, errors = select_tf_vars(secrets, names)
     if errors:
         sys.stderr.write("\n".join(errors) + "\n")
         return 1
-    mapped = {tf_var_name(name): value for name, value in values.items()}
-    write_env(env_file, mapped)
-    print("exposed to terraform: " + ", ".join(mapped))
+    write_env(env_file, values)
+    print("exposed to terraform: " + ", ".join(values))
     return 0
 
 

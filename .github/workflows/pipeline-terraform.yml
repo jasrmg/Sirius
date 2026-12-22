@@ -81,7 +81,7 @@ on:
         type: string
         default: sirius-terraform-plan
       tf_var_secrets:
-        description: Secret names copied to TF_VAR_ variables, separated by commas
+        description: Terraform variable names, separated by commas. Each is filled from the secret of the same name, ignoring case
         required: false
         type: string
         default: ""
@@ -93,8 +93,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  pull-requests: write
 
 env:
   TF_IN_AUTOMATION: "1"
@@ -252,6 +250,9 @@ jobs:
     needs: [discover, format, check, scan]
     if: ${{ inputs.run_azure && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.discover.result == 'success' && needs.format.result == 'success' && needs.check.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -356,6 +357,9 @@ jobs:
     needs: plan
     if: ${{ always() && inputs.run_azure && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.plan.result != 'skipped' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Task - Checkout comment script
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -385,6 +389,9 @@ jobs:
     if: ${{ inputs.run_azure && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.discover.result == 'success' && needs.format.result == 'success' && needs.check.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.apply_environment }}
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: terraform-apply-${{ github.repository }}
       cancel-in-progress: false
