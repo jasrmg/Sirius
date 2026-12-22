@@ -1,4 +1,4 @@
-# runs the offline terraform checks, the caller sets the run title: PR <number> • <pull request title>
+# runs the offline terraform checks, and optional azure plan and apply when the caller asks
 
 name: Terraform
 
@@ -30,6 +30,66 @@ on:
         required: false
         type: string
         default: "HIGH,CRITICAL"
+      run_azure:
+        description: Log in to Azure, plan on a pull request, and apply on main
+        required: false
+        type: boolean
+        default: false
+      azure_directories:
+        description: Root folders to plan or apply, separated by commas. Modules are refused
+        required: false
+        type: string
+        default: ""
+      azure_client_id:
+        description: Application client id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      azure_tenant_id:
+        description: Microsoft Entra tenant id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      azure_subscription_id:
+        description: Azure subscription id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      backend_resource_group:
+        description: Resource group that holds the Terraform state storage account
+        required: false
+        type: string
+        default: ""
+      backend_storage_account:
+        description: Storage account that holds Terraform state
+        required: false
+        type: string
+        default: ""
+      backend_container:
+        description: Blob container that holds Terraform state
+        required: false
+        type: string
+        default: tfstate
+      state_key:
+        description: Optional state blob name. Empty uses <directory>.tfstate. Allowed only with one azure directory
+        required: false
+        type: string
+        default: ""
+      comment_marker:
+        description: Hidden marker that finds the one pull request comment to update
+        required: false
+        type: string
+        default: sirius-terraform-plan
+      tf_var_secrets:
+        description: Terraform variable names, separated by commas. Each is filled from the secret of the same name, ignoring case
+        required: false
+        type: string
+        default: ""
+      apply_environment:
+        description: GitHub Environment for the apply job on main
+        required: false
+        type: string
+        default: terraform
 
 permissions:
   contents: read
@@ -45,6 +105,7 @@ jobs:
     outputs:
       dirs: ${{ steps.find.outputs.dirs }}
       version: ${{ steps.find.outputs.version }}
+      azure_dirs: ${{ steps.find.outputs.azure_dirs }}
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -62,6 +123,15 @@ jobs:
         id: find
         env:
           VERSION_FILE: ${{ inputs.terraform_version_file }}
+          RUN_AZURE: ${{ inputs.run_azure }}
+          AZURE_DIRECTORIES: ${{ inputs.azure_directories }}
+          STATE_KEY: ${{ inputs.state_key }}
+          AZURE_CLIENT_ID: ${{ inputs.azure_client_id }}
+          AZURE_TENANT_ID: ${{ inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
         run: |
           set -euo pipefail
           if [ ! -f "$VERSION_FILE" ]; then
@@ -78,9 +148,14 @@ jobs:
             echo "No Terraform files were found." >&2
             exit 1
           fi
+          azure_dirs='["offline"]'
+          if [ "$RUN_AZURE" = "true" ]; then
+            azure_dirs=$(python3 sirius-template/src/tf_azure.py --directories "$AZURE_DIRECTORIES" --state-key "$STATE_KEY" --require-settings)
+          fi
           {
             echo "version=$version"
             echo "dirs=$dirs"
+            echo "azure_dirs=$azure_dirs"
           } >> "$GITHUB_OUTPUT"
           echo "Terraform $version, folders: $dirs" >> "$GITHUB_STEP_SUMMARY"
 
@@ -169,6 +244,229 @@ jobs:
           severity: ${{ inputs.scan_severity }}
           exit-code: "1"
           format: table
+
+  plan:
+    name: "Task - Plan ${{ matrix.directory }}"
+    needs: [discover, format, check, scan]
+    if: ${{ inputs.run_azure && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.discover.result == 'success' && needs.format.result == 'success' && needs.check.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ${{ fromJSON(needs.discover.outputs.azure_dirs) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Task - Checkout azure scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.discover.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Log in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          subscription-id: ${{ inputs.azure_subscription_id }}
+
+      - name: Task - Pass Terraform secrets to the plan
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.tf_var_secrets }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_vars.py"
+
+      - name: Task - Plan with remote state
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+          STATE_KEY: ${{ inputs.state_key }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+        run: |
+          set -euo pipefail
+          if ! grep -R --include='*.tf' -q 'backend "azurerm"' .; then
+            echo "this folder needs an azurerm backend block" >&2
+            exit 1
+          fi
+          key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_azure.py" --directory "$DIRECTORY" --state-key "$STATE_KEY")
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
+            -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
+            -backend-config="container_name=$BACKEND_CONTAINER" \
+            -backend-config="key=$key" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+          set +e
+          terraform plan -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt
+          code=$?
+          set -e
+          cat plan.txt
+          status=error
+          if [ "$code" -eq 0 ]; then status=ok; fi
+          if [ "$code" -eq 2 ]; then status=changes; fi
+          safe=${DIRECTORY//\//-}
+          python3 - "$DIRECTORY" "$status" "$safe" <<'PY'
+          import json, pathlib, sys
+          directory, status, safe = sys.argv[1], sys.argv[2], sys.argv[3]
+          body = pathlib.Path("plan.txt").read_text(encoding="utf-8")
+          pathlib.Path(f"{safe}.json").write_text(json.dumps({"directory": directory, "status": status, "body": body}), encoding="utf-8")
+          PY
+          if [ "$code" -eq 1 ]; then exit 1; fi
+
+      - name: Task - Name the plan artifact
+        id: artifact
+        if: ${{ always() }}
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+        run: echo "name=${DIRECTORY//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Task - Upload the plan
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tf-plan-${{ steps.artifact.outputs.name }}
+          path: ${{ matrix.directory }}/${{ steps.artifact.outputs.name }}.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  comment:
+    name: Task - Comment the plan
+    needs: plan
+    if: ${{ always() && inputs.run_azure && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Task - Checkout comment script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Download the plans
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: plans
+          pattern: tf-plan-*
+          merge-multiple: true
+
+      - name: Task - Update the pull request comment
+        env:
+          PLAN_DIR: plans
+          COMMENT_MARKER: ${{ inputs.comment_marker }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 sirius-template/src/tf_plan_comment.py
+
+  apply:
+    name: Task - Apply on main
+    needs: [discover, format, check, scan]
+    if: ${{ inputs.run_azure && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.discover.result == 'success' && needs.format.result == 'success' && needs.check.result == 'success' && (needs.scan.result == 'success' || needs.scan.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.apply_environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: terraform-apply-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+    steps:
+      - name: Task - Checkout caller
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Task - Checkout azure scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.discover.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Log in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          subscription-id: ${{ inputs.azure_subscription_id }}
+
+      - name: Task - Pass Terraform secrets to the apply
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.tf_var_secrets }}
+        run: python3 sirius-template/src/tf_vars.py
+
+      - name: Task - Plan and apply each folder
+        env:
+          AZURE_DIRS: ${{ needs.discover.outputs.azure_dirs }}
+          STATE_KEY: ${{ inputs.state_key }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+        run: |
+          set -euo pipefail
+          python3 - "$AZURE_DIRS" <<'PY' > azure-dirs.txt
+          import json, sys
+          for item in json.loads(sys.argv[1]):
+              print(item)
+          PY
+          while IFS= read -r directory; do
+            echo "applying $directory"
+            (
+              cd "$directory"
+              if ! grep -R --include='*.tf' -q 'backend "azurerm"' .; then
+                echo "this folder needs an azurerm backend block" >&2
+                exit 1
+              fi
+              key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_azure.py" --directory "$directory" --state-key "$STATE_KEY")
+              terraform init -input=false -reconfigure \
+                -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
+                -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
+                -backend-config="container_name=$BACKEND_CONTAINER" \
+                -backend-config="key=$key" \
+                -backend-config="use_oidc=true" \
+                -backend-config="use_azuread_auth=true"
+              terraform plan -input=false -no-color -out=tfplan
+              terraform apply -input=false -no-color tfplan
+            )
+          done < azure-dirs.txt
 
   # a skipped scan counts as a pass for a required check, so this job fails when any job it waits on did not succeed
   result:
