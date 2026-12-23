@@ -9,7 +9,7 @@ Sirius is a set of reusable GitHub Actions workflows for container apps. An app 
 
 An Android app calls a separate workflow. It builds a Flutter apk for one flavor, runs `flutter test`, and uploads that apk to Firebase App Distribution.
 
-A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. Those checks need no cloud account. When the caller turns Azure on, the same workflow logs in with GitHub OIDC, plans on a pull request, updates one plan comment on each push, and applies on `main`.
+A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. Those checks need no cloud account. When the caller turns Azure on, the same workflow logs in with GitHub OIDC, plans on a pull request, updates one plan comment on each push, and applies on `main`. A manual run from `main` can destroy those folders when the caller also sets `run_destroy`.
 
 Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
 
@@ -213,9 +213,11 @@ Call `pipeline-terraform.yml` from a pull request. The workflow reads the Terraf
 
 The offline jobs use no cloud credentials. A `terraform test` that needs a real provider fails, so tests use `mock_provider`. `run_azure` defaults to `false`, so a caller that leaves it unset keeps the offline path.
 
-When `run_azure` is `true`, the caller lists the root folders in `azure_directories`. Modules are refused. The workflow logs in with `azure/login` and GitHub OIDC, then runs `terraform init` against an Azure Storage backend. Each listed folder needs a `backend "azurerm"` block. On a pull request it plans those folders and writes one comment, found later by `comment_marker` and updated on the next push. Fork pull requests skip the Azure jobs. On a push to `main` it plans again and applies, in a GitHub Environment named by `apply_environment`. `state_key` overrides the default `<directory>.tfstate` blob name and is allowed only with one directory, so a later preview workflow can keep one state per pull request. Names in `tf_var_secrets` are copied to `TF_VAR_` variables and never printed. Write each name the way the Terraform variable is spelled. GitHub stores secret names in upper case, so the workflow ignores case when it finds the secret and keeps your spelling for Terraform. Pass secrets with `secrets: inherit` when `tf_var_secrets` is set.
+When `run_azure` is `true`, the caller lists the root folders in `azure_directories`. Modules are refused. The workflow logs in with `azure/login` and GitHub OIDC, then runs `terraform init` against an Azure Storage backend. Each listed folder needs a `backend "azurerm"` block. On a pull request it plans those folders and writes one comment, found later by `comment_marker` and updated on the next push. Fork pull requests skip the Azure jobs. On a push to `main` it plans again and applies, in a GitHub Environment named by `apply_environment`. Apply runs platform folders first. `state_key` overrides the default `<directory>.tfstate` blob name and is allowed only with one directory, so a later preview workflow can keep one state per pull request. Names in `tf_var_secrets` are copied to `TF_VAR_` variables and never printed. Write each name the way the Terraform variable is spelled. GitHub stores secret names in upper case, so the workflow ignores case when it finds the secret and keeps your spelling for Terraform. Pass secrets with `secrets: inherit` when `tf_var_secrets` is set.
 
-The caller grants `contents: read`, `id-token: write` and `pull-requests: write`, even when `run_azure` is `false`, because GitHub checks the permissions of every job in a called workflow before it starts any of them. Inside the workflow only `plan` and `apply` receive `id-token: write`, and only `comment` receives `pull-requests: write`. The offline jobs get a read-only token.
+When `run_destroy` is also `true`, a `workflow_dispatch` run from `main` destroys the listed folders. Destroy needs `run_azure`. It uses the same GitHub Environment and the same concurrency group as apply, so the two cannot run together. Destroy runs workload folders first and platform folders last, because a workload can read platform state. Each folder is planned with `terraform plan -destroy`, then that plan is applied. A push to `main` still applies and does not destroy. `run_destroy` defaults to `false`, so existing callers stay on the apply path.
+
+The caller grants `contents: read`, `id-token: write` and `pull-requests: write`, even when `run_azure` is `false`, because GitHub checks the permissions of every job in a called workflow before it starts any of them. Inside the workflow only `plan`, `apply`, and `destroy` receive `id-token: write`, and only `comment` receives `pull-requests: write`. The offline jobs get a read-only token.
 
 `Task - Pipeline result` still waits only on the offline jobs. Leave the Azure jobs out of the required check until they have passed once.
 
@@ -269,7 +271,8 @@ Require `validate / Task - Pipeline result` in a branch ruleset.
 | `tflint_config` | terraform | `.tflint.hcl` | TFLint config file in the caller repository |
 | `run_scan` | terraform | `true` | Scan the Terraform configuration with Trivy |
 | `run_azure` | terraform | `false` | Log in to Azure, plan on a pull request, and apply on `main` |
-| `azure_directories` | terraform | empty | Root folders to plan or apply, separated by commas |
+| `run_destroy` | terraform | `false` | Destroy the listed folders on a manual run from `main`. Needs `run_azure` |
+| `azure_directories` | terraform | empty | Root folders to plan, apply, or destroy, separated by commas |
 | `azure_client_id` | terraform | empty | Application client id for GitHub OIDC login |
 | `azure_tenant_id` | terraform | empty | Microsoft Entra tenant id for GitHub OIDC login |
 | `azure_subscription_id` | terraform | empty | Azure subscription id for GitHub OIDC login |
@@ -279,7 +282,7 @@ Require `validate / Task - Pipeline result` in a branch ruleset.
 | `state_key` | terraform | empty | Optional state blob name. Empty uses `<directory>.tfstate` |
 | `comment_marker` | terraform | `sirius-terraform-plan` | Marker for the one pull request comment that is updated |
 | `tf_var_secrets` | terraform | empty | Terraform variable names filled from secrets of the same name |
-| `apply_environment` | terraform | `terraform` | GitHub Environment for the apply job on `main` |
+| `apply_environment` | terraform | `terraform` | GitHub Environment for the apply and destroy jobs |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
 

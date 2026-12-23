@@ -10,8 +10,8 @@ DIRECTORY = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 STATE_KEY = re.compile(r"^[A-Za-z0-9._/-]+\.tfstate$")
 
 
-def parse_directories(text):
-    """return the caller directory list, platform folders first"""
+def parse_directories(text, destroy=False):
+    """return the caller directory list, platform folders first, or last when destroying"""
     found = []
     for item in re.split(r"[,\s]+", (text or "").strip()):
         if item and item not in found:
@@ -26,7 +26,10 @@ def parse_directories(text):
         raise ValueError("\n".join(errors))
     platform = sorted(item for item in found if item == "platform" or item.startswith("platform/"))
     rest = sorted(item for item in found if item not in platform)
-    return platform + rest
+    ordered = platform + rest
+    if destroy:
+        return list(reversed(ordered))
+    return ordered
 
 
 def state_key(directory, override=""):
@@ -58,10 +61,15 @@ def main(argv=None):
     parser.add_argument("--state-key", default="", help="optional blob key for a single folder")
     parser.add_argument("--directory", default="", help="folder whose default state key is printed")
     parser.add_argument("--require-settings", action="store_true", help="fail when azure settings are empty")
+    parser.add_argument("--destroy", action="store_true", help="print folders in destroy order")
     args = parser.parse_args(argv)
 
     try:
-        directories = parse_directories(args.directories) if args.directories or args.require_settings else []
+        directories = (
+            parse_directories(args.directories, destroy=args.destroy)
+            if args.directories or args.require_settings
+            else []
+        )
         if args.require_settings:
             if not directories:
                 raise ValueError("azure_directories must list at least one folder")

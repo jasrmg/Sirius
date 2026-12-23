@@ -19,6 +19,12 @@ class DirectoryTests(unittest.TestCase):
             ["platform/dev", "platform/prod", "workloads/flowtify/dev"],
         )
 
+    def test_destroy_puts_platform_folders_last(self):
+        self.assertEqual(
+            parse_directories("platform/dev, workloads/flowtify/dev", destroy=True),
+            ["workloads/flowtify/dev", "platform/dev"],
+        )
+
     def test_modules_and_parent_paths_are_rejected(self):
         with self.assertRaises(ValueError):
             parse_directories("modules/network")
@@ -45,6 +51,13 @@ class MainTests(unittest.TestCase):
         code, out, _ = self.run_main(["--directories", "platform/dev"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out), ["platform/dev"])
+
+    def test_destroy_prints_workloads_before_platform(self):
+        code, out, _ = self.run_main(
+            ["--directories", "platform/dev,workloads/flowtify/dev", "--destroy"]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), ["workloads/flowtify/dev", "platform/dev"])
 
     def test_require_settings_fails_when_ids_are_missing(self):
         code, _, err = self.run_main(
