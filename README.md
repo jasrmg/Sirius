@@ -11,6 +11,8 @@ An Android app calls a separate workflow. It builds a Flutter apk for one flavor
 
 A Terraform repository calls a third workflow. It checks the formatting, validates and lints every folder that holds Terraform files, runs `terraform test`, and scans the configuration. Those checks need no cloud account. When the caller turns Azure on, the same workflow logs in with GitHub OIDC, plans on a pull request, updates one plan comment on each push, and applies on `main`. A manual run from `main` can destroy those folders when the caller also sets `run_destroy`.
 
+A fourth workflow creates one Flowtify preview app per pull request. It checks out Carina, applies one preview state, and updates one comment with the live URL. Closing the pull request destroys that state. `run_azure` defaults to `false`, so the preview stays offline until the caller turns Azure on.
+
 Used by [Flowtify](https://github.com/jasrmg/Flowtify), a Next.js app that deploys to Vercel from the CI workflow, and [SmartPort](https://github.com/jasrmg/SmartPort), a Django app that builds and tests with deploy turned off.
 
 ## What it does
@@ -241,6 +243,26 @@ jobs:
 
 Require `validate / Task - Pipeline result` in a branch ruleset.
 
+### Preview
+
+Call `pipeline-preview.yml` from the app repository after the validation job has produced an image digest. The workflow checks out `carina_repository` at `carina_ref` and reads the Terraform version from that checkout. `preview_action` is `apply`, `destroy`, or `cleanup`.
+
+`apply` creates one container app for `pull_request_number`, using state blob `flowtify-pr-<n>.tfstate`, then updates one pull request comment found by `comment_marker`. `destroy` removes that one state and changes the comment to say the preview was removed. `cleanup` lists leftover `flowtify-pr-*.tfstate` blobs and destroys the ones whose pull request is no longer open.
+
+`run_azure` defaults to `false`. The workflow checks the inputs and records that Azure is off. Fork pull requests stay out of the caller. When `run_azure` is `true`, the caller supplies the Azure login ids, the state storage names, and `tf_var_secrets`. `image` and `pull_request_number` are passed as workflow inputs, so they are not secrets. The caller grants `contents: read`, `id-token: write`, and `pull-requests: write`.
+
+```yaml
+preview:
+  needs: validate
+  uses: jasrmg/Sirius/.github/workflows/pipeline-preview.yml@<sha>
+  with:
+    run_azure: false
+    preview_action: apply
+    image: ${{ needs.validate.outputs.image }}
+    pull_request_number: ${{ github.event.pull_request.number }}
+  secrets: inherit
+```
+
 ## Inputs and outputs
 
 | Input | Workflow | Default | Purpose |
@@ -283,6 +305,15 @@ Require `validate / Task - Pipeline result` in a branch ruleset.
 | `comment_marker` | terraform | `sirius-terraform-plan` | Marker for the one pull request comment that is updated |
 | `tf_var_secrets` | terraform | empty | Terraform variable names filled from secrets of the same name |
 | `apply_environment` | terraform | `terraform` | GitHub Environment for the apply and destroy jobs |
+| `run_azure` | preview | `false` | Log in to Azure and apply or destroy the preview |
+| `preview_action` | preview | required | `apply`, `destroy`, or `cleanup` |
+| `image` | preview | empty | Flowtify image pinned by digest. Required for `apply` |
+| `pull_request_number` | preview | empty | Pull request number. Required for `apply` and `destroy` |
+| `carina_repository` | preview | `jasrmg/Carina` | Terraform repository that holds the preview folder |
+| `carina_ref` | preview | `main` | Carina ref to apply |
+| `terraform_directory` | preview | `workloads/flowtify-preview` | Preview folder inside Carina |
+| `comment_marker` | preview | `sirius-flowtify-preview` | Marker for the one preview comment that is updated |
+| `tf_var_secrets` | preview | empty | Terraform variable names filled from secrets of the same name |
 
 Validation and CI return three outputs: `tag`, `digest`, and `image`, which is `ghcr.io/<owner>/<name>@sha256:…`.
 
