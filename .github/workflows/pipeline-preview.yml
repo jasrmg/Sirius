@@ -1,0 +1,484 @@
+# applies or destroys one flowtify pull request preview
+
+name: Preview
+
+on:
+  workflow_call:
+    inputs:
+      run_azure:
+        description: Log in to Azure and apply or destroy the preview
+        required: false
+        type: boolean
+        default: false
+      preview_action:
+        description: apply, destroy, or cleanup
+        required: true
+        type: string
+      image:
+        description: Flowtify image pinned by digest. Required for apply
+        required: false
+        type: string
+        default: ""
+      pull_request_number:
+        description: Pull request number. Required for apply and destroy
+        required: false
+        type: string
+        default: ""
+      carina_repository:
+        description: Terraform repository that holds the preview folder
+        required: false
+        type: string
+        default: jasrmg/Carina
+      carina_ref:
+        description: Carina ref to apply
+        required: false
+        type: string
+        default: main
+      terraform_directory:
+        description: Preview folder inside Carina
+        required: false
+        type: string
+        default: workloads/flowtify-preview
+      terraform_version_file:
+        description: File in Carina that holds the Terraform version
+        required: false
+        type: string
+        default: .terraform-version
+      azure_client_id:
+        description: Application client id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      azure_tenant_id:
+        description: Microsoft Entra tenant id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      azure_subscription_id:
+        description: Azure subscription id used for GitHub OIDC login
+        required: false
+        type: string
+        default: ""
+      backend_resource_group:
+        description: Resource group that holds the Terraform state storage account
+        required: false
+        type: string
+        default: ""
+      backend_storage_account:
+        description: Storage account that holds Terraform state
+        required: false
+        type: string
+        default: ""
+      backend_container:
+        description: Blob container that holds Terraform state
+        required: false
+        type: string
+        default: tfstate
+      comment_marker:
+        description: Hidden marker that finds the one preview comment to update
+        required: false
+        type: string
+        default: sirius-flowtify-preview
+      tf_var_secrets:
+        description: Terraform variable names, separated by commas. Each is filled from the secret of the same name, ignoring case
+        required: false
+        type: string
+        default: ""
+    outputs:
+      url:
+        description: Live preview url after apply
+        value: ${{ jobs.apply.outputs.url }}
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+
+jobs:
+  prepare:
+    name: Task - Prepare the preview
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Task - Checkout Carina
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.carina_repository }}
+          ref: ${{ inputs.carina_ref }}
+          path: carina
+
+      - name: Task - Checkout preview script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Read the Terraform version
+        id: version
+        env:
+          VERSION_FILE: ${{ inputs.terraform_version_file }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '[:space:]' < "carina/$VERSION_FILE")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "carina/$VERSION_FILE must hold one version, such as 1.17.3." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Task - Check the preview inputs
+        env:
+          RUN_AZURE: ${{ inputs.run_azure }}
+          PREVIEW_ACTION: ${{ inputs.preview_action }}
+          IMAGE: ${{ inputs.image }}
+          PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          AZURE_CLIENT_ID: ${{ inputs.azure_client_id }}
+          AZURE_TENANT_ID: ${{ inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+        run: |
+          set -euo pipefail
+          args=(--action "$PREVIEW_ACTION")
+          if [ "$PREVIEW_ACTION" = "apply" ]; then
+            args+=(--image "$IMAGE" --pull-request-number "$PULL_REQUEST_NUMBER")
+          elif [ "$PREVIEW_ACTION" = "destroy" ]; then
+            args+=(--pull-request-number "$PULL_REQUEST_NUMBER")
+          fi
+          if [ "$RUN_AZURE" = "true" ]; then
+            args+=(--require-settings)
+          fi
+          python3 sirius-template/src/tf_preview.py "${args[@]}"
+          echo "preview action $PREVIEW_ACTION, azure $RUN_AZURE" >> "$GITHUB_STEP_SUMMARY"
+
+  offline:
+    name: Task - Preview stays offline
+    needs: prepare
+    if: ${{ inputs.run_azure == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Task - Record that Azure is off
+        run: echo "run_azure is false, so the preview was not applied." >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Task - Apply the preview
+    needs: prepare
+    if: ${{ inputs.run_azure && inputs.preview_action == 'apply' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: flowtify-preview-${{ inputs.pull_request_number }}
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.apply.outputs.url }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+    steps:
+      - name: Task - Checkout Carina
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.carina_repository }}
+          ref: ${{ inputs.carina_ref }}
+          path: carina
+
+      - name: Task - Checkout preview scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.prepare.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Log in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          subscription-id: ${{ inputs.azure_subscription_id }}
+
+      - name: Task - Pass Terraform secrets to the preview
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.tf_var_secrets }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_vars.py"
+
+      - name: Task - Apply the preview app
+        id: apply
+        env:
+          DIRECTORY: ${{ inputs.terraform_directory }}
+          IMAGE: ${{ inputs.image }}
+          PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+        run: |
+          set -euo pipefail
+          key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --state-key --pull-request-number "$PULL_REQUEST_NUMBER")
+          export TF_VAR_image="$IMAGE"
+          export TF_VAR_pull_request_number="$PULL_REQUEST_NUMBER"
+          cd "carina/$DIRECTORY"
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
+            -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
+            -backend-config="container_name=$BACKEND_CONTAINER" \
+            -backend-config="key=$key" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+          terraform plan -input=false -no-color -out=tfplan
+          terraform apply -input=false -no-color tfplan
+          url=$(terraform output -raw container_app_url)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "preview url $url" >> "$GITHUB_STEP_SUMMARY"
+
+  comment:
+    name: Task - Comment the preview url
+    needs: apply
+    if: ${{ inputs.run_azure && inputs.preview_action == 'apply' && needs.apply.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Task - Checkout preview script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Update the preview comment
+        env:
+          COMMENT_MARKER: ${{ inputs.comment_marker }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          PREVIEW_URL: ${{ needs.apply.outputs.url }}
+        run: python3 sirius-template/src/tf_preview.py --write-comment --pull-request-number "$PULL_REQUEST_NUMBER" --comment-url "$PREVIEW_URL"
+
+  destroy:
+    name: Task - Destroy the preview
+    needs: prepare
+    if: ${{ inputs.run_azure && inputs.preview_action == 'destroy' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: flowtify-preview-${{ inputs.pull_request_number }}
+      cancel-in-progress: false
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+    steps:
+      - name: Task - Checkout Carina
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.carina_repository }}
+          ref: ${{ inputs.carina_ref }}
+          path: carina
+
+      - name: Task - Checkout preview scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.prepare.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Log in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          subscription-id: ${{ inputs.azure_subscription_id }}
+
+      - name: Task - Pass Terraform secrets to the destroy
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.tf_var_secrets }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_vars.py"
+
+      - name: Task - Destroy the preview app
+        env:
+          DIRECTORY: ${{ inputs.terraform_directory }}
+          PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+        run: |
+          set -euo pipefail
+          key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --state-key --pull-request-number "$PULL_REQUEST_NUMBER")
+          image=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --destroy-image)
+          export TF_VAR_image="$image"
+          export TF_VAR_pull_request_number="$PULL_REQUEST_NUMBER"
+          cd "carina/$DIRECTORY"
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
+            -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
+            -backend-config="container_name=$BACKEND_CONTAINER" \
+            -backend-config="key=$key" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+          terraform plan -destroy -input=false -no-color -out=tfplan
+          terraform apply -input=false -no-color tfplan
+
+  removed:
+    name: Task - Comment that the preview was removed
+    needs: destroy
+    if: ${{ inputs.run_azure && inputs.preview_action == 'destroy' && needs.destroy.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Task - Checkout preview script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Update the preview comment
+        env:
+          COMMENT_MARKER: ${{ inputs.comment_marker }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+        run: python3 sirius-template/src/tf_preview.py --write-comment --pull-request-number "$PULL_REQUEST_NUMBER" --removed
+
+  cleanup:
+    name: Task - Remove leftover previews
+    needs: prepare
+    if: ${{ inputs.run_azure && inputs.preview_action == 'cleanup' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+    steps:
+      - name: Task - Checkout Carina
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.carina_repository }}
+          ref: ${{ inputs.carina_ref }}
+          path: carina
+
+      - name: Task - Checkout preview scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: sirius-template
+
+      - name: Task - Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ needs.prepare.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Task - Log in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ inputs.azure_client_id }}
+          tenant-id: ${{ inputs.azure_tenant_id }}
+          subscription-id: ${{ inputs.azure_subscription_id }}
+
+      - name: Task - Pass Terraform secrets to the cleanup
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.tf_var_secrets }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_vars.py"
+
+      - name: Task - Destroy previews whose pull request is closed
+        env:
+          DIRECTORY: ${{ inputs.terraform_directory }}
+          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          COMMENT_MARKER: ${{ inputs.comment_marker }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          keys=$(az storage blob list \
+            --auth-mode login \
+            --account-name "$BACKEND_STORAGE_ACCOUNT" \
+            --container-name "$BACKEND_CONTAINER" \
+            --prefix flowtify-pr- \
+            --query "[].name" \
+            --output json)
+          open=$(python3 - <<'PY'
+          import json, os, urllib.request
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GITHUB_TOKEN"]
+          numbers = []
+          page = 1
+          while True:
+              url = f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=100&page={page}"
+              request = urllib.request.Request(url)
+              request.add_header("Accept", "application/vnd.github+json")
+              request.add_header("Authorization", f"Bearer {token}")
+              request.add_header("X-GitHub-Api-Version", "2022-11-28")
+              with urllib.request.urlopen(request) as response:
+                  batch = json.loads(response.read().decode("utf-8"))
+              numbers.extend(item["number"] for item in batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+          print(json.dumps(numbers))
+          PY
+          )
+          leftovers=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --leftovers "$keys" --open-prs "$open")
+          image=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --destroy-image)
+          python3 - "$leftovers" <<'PY' > leftover-prs.txt
+          import json, sys
+          for item in json.loads(sys.argv[1]):
+              print(item)
+          PY
+          while IFS= read -r number; do
+            [ -z "$number" ] && continue
+            echo "removing leftover preview $number"
+            key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --state-key --pull-request-number "$number")
+            export TF_VAR_image="$image"
+            export TF_VAR_pull_request_number="$number"
+            (
+              cd "carina/$DIRECTORY"
+              terraform init -input=false -reconfigure \
+                -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
+                -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
+                -backend-config="container_name=$BACKEND_CONTAINER" \
+                -backend-config="key=$key" \
+                -backend-config="use_oidc=true" \
+                -backend-config="use_azuread_auth=true"
+              terraform plan -destroy -input=false -no-color -out=tfplan
+          terraform apply -input=false -no-color tfplan
+            )
+            python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --write-comment --pull-request-number "$number" --removed
+          done < leftover-prs.txt
