@@ -105,6 +105,37 @@ on:
         required: false
         type: string
         default: terraform
+    secrets:
+      AZURE_CLIENT_ID:
+        description: Fallback application client id for GitHub OIDC login
+        required: false
+      AZURE_PLAN_CLIENT_ID:
+        description: Application client id for pull request plan login
+        required: false
+      AZURE_APPLY_CLIENT_ID:
+        description: Application client id for apply and destroy login
+        required: false
+      AZURE_TENANT_ID:
+        description: Microsoft Entra tenant id for GitHub OIDC login
+        required: false
+      AZURE_SUBSCRIPTION_ID:
+        description: Azure subscription id for GitHub OIDC login
+        required: false
+      STATE_RESOURCE_GROUP:
+        description: Resource group of the state storage account
+        required: false
+      STATE_STORAGE_ACCOUNT:
+        description: Storage account that holds Terraform state
+        required: false
+      BACKEND_RESOURCE_GROUP:
+        description: Fallback resource group of the state storage account
+        required: false
+      BACKEND_STORAGE_ACCOUNT:
+        description: Fallback storage account that holds Terraform state
+        required: false
+      STATE_CONTAINER:
+        description: Blob container that holds Terraform state
+        required: false
 
 permissions:
   contents: read
@@ -142,14 +173,14 @@ jobs:
           RUN_DESTROY: ${{ inputs.run_destroy }}
           AZURE_DIRECTORIES: ${{ inputs.azure_directories }}
           STATE_KEY: ${{ inputs.state_key }}
-          AZURE_CLIENT_ID: ${{ inputs.azure_client_id }}
-          AZURE_PLAN_CLIENT_ID: ${{ inputs.azure_plan_client_id }}
-          AZURE_APPLY_CLIENT_ID: ${{ inputs.azure_apply_client_id }}
-          AZURE_TENANT_ID: ${{ inputs.azure_tenant_id }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          AZURE_PLAN_CLIENT_ID: ${{ secrets.AZURE_PLAN_CLIENT_ID || inputs.azure_plan_client_id }}
+          AZURE_APPLY_CLIENT_ID: ${{ secrets.AZURE_APPLY_CLIENT_ID || inputs.azure_apply_client_id }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           if [ ! -f "$VERSION_FILE" ]; then
@@ -285,9 +316,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_plan_client_id || inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_PLAN_CLIENT_ID || inputs.azure_plan_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -310,9 +341,9 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_plan_client_id || inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_PLAN_CLIENT_ID || inputs.azure_plan_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the plan
         env:
@@ -324,9 +355,9 @@ jobs:
         env:
           DIRECTORY: ${{ matrix.directory }}
           STATE_KEY: ${{ inputs.state_key }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           if ! grep -R --include='*.tf' -q 'backend "azurerm"' .; then
@@ -420,9 +451,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_APPLY_CLIENT_ID || inputs.azure_apply_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -445,9 +476,9 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_APPLY_CLIENT_ID || inputs.azure_apply_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the apply
         env:
@@ -459,9 +490,9 @@ jobs:
         env:
           AZURE_DIRS: ${{ needs.discover.outputs.azure_dirs }}
           STATE_KEY: ${{ inputs.state_key }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           python3 - "$AZURE_DIRS" <<'PY' > azure-dirs.txt
@@ -505,9 +536,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_APPLY_CLIENT_ID || inputs.azure_apply_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -530,9 +561,9 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_APPLY_CLIENT_ID || inputs.azure_apply_client_id || secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the destroy
         env:
@@ -544,9 +575,9 @@ jobs:
         env:
           AZURE_DIRECTORIES: ${{ inputs.azure_directories }}
           STATE_KEY: ${{ inputs.state_key }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           destroy_dirs=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_azure.py" --directories "$AZURE_DIRECTORIES" --destroy)
