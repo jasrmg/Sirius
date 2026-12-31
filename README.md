@@ -110,7 +110,7 @@ GitHub treats a skipped required check as a pass, so without this job a failed b
 
 ### CD
 
-Manual deploy of a digest the main build already pushed. The list title is `deploy uat` or `deploy prod`.
+Manual deploy of a digest the main build already pushed. The list title is `deploy dev`, `deploy uat`, or `deploy prod`.
 
 ```yaml
 name: CD
@@ -145,7 +145,9 @@ jobs:
     secrets: inherit
 ```
 
-The job uses a GitHub Environment named `uat` or `prod`. Put that environment's secrets there. The command receives `IMAGE` as `ghcr.io/<owner>/<image>@sha256:…` and `ENVIRONMENT` as `uat` or `prod`. A digest tagged only by a pull request is rejected.
+The job uses a GitHub Environment named `dev`, `uat`, or `prod`. Put that environment's secrets there. List the names the command needs in `deploy_secrets`, the same way CI does. The command receives `IMAGE` as `ghcr.io/<owner>/<image>@sha256:…` and `ENVIRONMENT` as the chosen name. A digest tagged only by a pull request is rejected.
+
+Set `azure_login: true` when the command talks to Azure. The job then logs in with GitHub OIDC and reads `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` from that environment. The caller grants `id-token: write` as well as `contents: read` and `packages: read`.
 
 ### Prune
 
@@ -202,7 +204,7 @@ jobs:
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 ```
 
-CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipeline-cd.yml` with `uat` or `prod`. Require `<caller job> / Task - Pipeline result` in a branch ruleset. For an android run the gate waits on the apk build, the apk test, and the upload, and it allows the image jobs to stay skipped.
+CI uses `pipeline-ci.yml` with the qat flavor, app id, and group. CD uses `pipeline-cd.yml` with `dev`, `uat`, or `prod`. Require `<caller job> / Task - Pipeline result` in a branch ruleset. For an android run the gate waits on the apk build, the apk test, and the upload, and it allows the image jobs to stay skipped.
 
 ### Terraform
 
@@ -278,9 +280,10 @@ preview:
 | `scan_severity` | validation, CI, terraform | `HIGH,CRITICAL` | Severities that fail the scan. An image scan ignores unfixed vulnerabilities |
 | `run_deploy` | validation, CI | `true` | Run `deploy_command` after the tests |
 | `deploy_command` | validation, CI, CD | empty | Command that deploys the image. It sees `IMAGE` and `ENVIRONMENT` |
-| `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `uat` or `prod` |
+| `environment` | validation, CI, CD | `dev` in validation, `qat` in CI | `ENVIRONMENT` for the commands. In CD it is `dev`, `uat`, or `prod` |
 | `deploy_environment` | CI | empty | GitHub Environment for the deploy job. Falls back to `environment` |
-| `deploy_secrets` | CI | empty | Secret names passed to `deploy_command` |
+| `deploy_secrets` | CI, CD | empty | Secret names passed to `deploy_command` |
+| `azure_login` | CD | `false` | Log in to Azure with GitHub OIDC before `deploy_command` |
 | `image_digest` | CD | empty | `sha256:` and 64 hex characters from a main build. Required when `build` is `container` |
 | `keep` | prune | `10` | Image versions to keep |
 | `flavor` | validation, CI, CD | empty | Flavor passed to `flutter build` when `build` is `android` |
