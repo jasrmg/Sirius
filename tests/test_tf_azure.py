@@ -64,6 +64,8 @@ class MainTests(unittest.TestCase):
             ["--directories", "platform/dev", "--require-settings"],
             {
                 "AZURE_CLIENT_ID": "",
+                "AZURE_PLAN_CLIENT_ID": "",
+                "AZURE_APPLY_CLIENT_ID": "",
                 "AZURE_TENANT_ID": "",
                 "AZURE_SUBSCRIPTION_ID": "",
                 "BACKEND_RESOURCE_GROUP": "",
@@ -72,7 +74,42 @@ class MainTests(unittest.TestCase):
             },
         )
         self.assertEqual(code, 1)
-        self.assertIn("azure_client_id", err)
+        self.assertIn("azure_plan_client_id", err)
+        self.assertIn("azure_apply_client_id", err)
+
+    def test_require_settings_accepts_split_client_ids(self):
+        code, out, err = self.run_main(
+            ["--directories", "platform/dev", "--require-settings"],
+            {
+                "AZURE_CLIENT_ID": "",
+                "AZURE_PLAN_CLIENT_ID": "plan-client",
+                "AZURE_APPLY_CLIENT_ID": "apply-client",
+                "AZURE_TENANT_ID": "tenant",
+                "AZURE_SUBSCRIPTION_ID": "subscription",
+                "BACKEND_RESOURCE_GROUP": "rg-carina-tfstate",
+                "BACKEND_STORAGE_ACCOUNT": "stcarinatfstate",
+                "BACKEND_CONTAINER": "tfstate",
+            },
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), ["platform/dev"])
+
+    def test_require_settings_still_accepts_one_client_id(self):
+        code, out, err = self.run_main(
+            ["--directories", "platform/dev", "--require-settings"],
+            {
+                "AZURE_CLIENT_ID": "shared-client",
+                "AZURE_PLAN_CLIENT_ID": "",
+                "AZURE_APPLY_CLIENT_ID": "",
+                "AZURE_TENANT_ID": "tenant",
+                "AZURE_SUBSCRIPTION_ID": "subscription",
+                "BACKEND_RESOURCE_GROUP": "rg-carina-tfstate",
+                "BACKEND_STORAGE_ACCOUNT": "stcarinatfstate",
+                "BACKEND_CONTAINER": "tfstate",
+            },
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), ["platform/dev"])
 
 
 if __name__ == "__main__":

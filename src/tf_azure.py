@@ -73,9 +73,11 @@ def main(argv=None):
         if args.require_settings:
             if not directories:
                 raise ValueError("azure_directories must list at least one folder")
+            fallback_client_id = os.environ.get("AZURE_CLIENT_ID", "")
             missing = missing_settings(
                 {
-                    "azure_client_id": os.environ.get("AZURE_CLIENT_ID", ""),
+                    "azure_plan_client_id": os.environ.get("AZURE_PLAN_CLIENT_ID", "") or fallback_client_id,
+                    "azure_apply_client_id": os.environ.get("AZURE_APPLY_CLIENT_ID", "") or fallback_client_id,
                     "azure_tenant_id": os.environ.get("AZURE_TENANT_ID", ""),
                     "azure_subscription_id": os.environ.get("AZURE_SUBSCRIPTION_ID", ""),
                     "backend_resource_group": os.environ.get("BACKEND_RESOURCE_GROUP", ""),
