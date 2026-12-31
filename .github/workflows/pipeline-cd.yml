@@ -21,7 +21,7 @@ on:
         type: string
         default: ""
       environment:
-        description: uat or prod. Required when build is container
+        description: dev, uat, or prod. Required when build is container
         required: false
         type: string
         default: ""
@@ -30,6 +30,16 @@ on:
         required: false
         type: string
         default: ""
+      deploy_secrets:
+        description: Names of secrets to pass to deploy_command as environment variables, separated by commas
+        required: false
+        type: string
+        default: ""
+      azure_login:
+        description: Log in to Azure with GitHub OIDC before deploy_command. Needs AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_SUBSCRIPTION_ID
+        required: false
+        type: boolean
+        default: false
       flavor:
         description: Flavor passed to the Flutter build when build is android
         required: false
@@ -59,6 +69,15 @@ on:
       FIREBASE_SERVICE_ACCOUNT:
         description: Service account JSON used when build is android
         required: false
+      AZURE_CLIENT_ID:
+        description: Application client id for GitHub OIDC login when azure_login is true
+        required: false
+      AZURE_TENANT_ID:
+        description: Microsoft Entra tenant id for GitHub OIDC login when azure_login is true
+        required: false
+      AZURE_SUBSCRIPTION_ID:
+        description: Azure subscription id for GitHub OIDC login when azure_login is true
+        required: false
 
 permissions:
   contents: read
@@ -71,6 +90,10 @@ jobs:
     if: ${{ inputs.build == 'container' }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     steps:
       - name: Task - Checkout caller
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -91,8 +114,8 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           case "$ENVIRONMENT" in
-            uat|prod) ;;
-            *) echo "environment must be uat or prod" >&2; exit 1 ;;
+            dev|uat|prod) ;;
+            *) echo "environment must be dev, uat, or prod" >&2; exit 1 ;;
           esac
           owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
           package=$(printf '%s' "$PACKAGE" | tr '[:upper:]' '[:lower:]')
@@ -100,6 +123,20 @@ jobs:
             versions=$(gh api --paginate --slurp "/users/${owner}/packages/container/${package}/versions")
           fi
           printf '%s' "$versions" | python3 sirius-template/src/require_main_digest.py "$IMAGE_DIGEST"
+
+      - name: Task - Pass deploy secrets to the command
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          SECRET_NAMES: ${{ inputs.deploy_secrets }}
+        run: python3 sirius-template/src/deploy_vars.py
+
+      - name: Task - Log in to Azure
+        if: ${{ inputs.azure_login }}
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Task - Deploy
         env:
