@@ -46,7 +46,17 @@ on:
         type: string
         default: ""
       azure_client_id:
-        description: Application client id used for GitHub OIDC login
+        description: Fallback application client id used for GitHub OIDC login when the split ids are empty
+        required: false
+        type: string
+        default: ""
+      azure_plan_client_id:
+        description: Application client id used for pull request plan login
+        required: false
+        type: string
+        default: ""
+      azure_apply_client_id:
+        description: Application client id used for apply and destroy login
         required: false
         type: string
         default: ""
@@ -133,6 +143,8 @@ jobs:
           AZURE_DIRECTORIES: ${{ inputs.azure_directories }}
           STATE_KEY: ${{ inputs.state_key }}
           AZURE_CLIENT_ID: ${{ inputs.azure_client_id }}
+          AZURE_PLAN_CLIENT_ID: ${{ inputs.azure_plan_client_id }}
+          AZURE_APPLY_CLIENT_ID: ${{ inputs.azure_apply_client_id }}
           AZURE_TENANT_ID: ${{ inputs.azure_tenant_id }}
           AZURE_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
           BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
@@ -273,7 +285,7 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_CLIENT_ID: ${{ inputs.azure_plan_client_id || inputs.azure_client_id }}
       ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
     steps:
@@ -298,7 +310,7 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
+          client-id: ${{ inputs.azure_plan_client_id || inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
           subscription-id: ${{ inputs.azure_subscription_id }}
 
@@ -408,7 +420,7 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_CLIENT_ID: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
       ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
     steps:
@@ -433,7 +445,7 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
+          client-id: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
           subscription-id: ${{ inputs.azure_subscription_id }}
 
@@ -493,7 +505,7 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_CLIENT_ID: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
       ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
     steps:
@@ -518,7 +530,7 @@ jobs:
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
+          client-id: ${{ inputs.azure_apply_client_id || inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
           subscription-id: ${{ inputs.azure_subscription_id }}
 
