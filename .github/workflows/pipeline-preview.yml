@@ -175,6 +175,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      pull-requests: write
     concurrency:
       group: flowtify-preview-${{ inputs.pull_request_number }}
       cancel-in-progress: false
@@ -255,32 +256,23 @@ jobs:
           terraform plan -input=false -no-color -out=tfplan
           terraform apply -input=false -no-color tfplan
           url=$(terraform output -raw container_app_url)
+          case "$url" in
+            https://*) ;;
+            *) echo "preview url must be an https address" >&2; exit 1 ;;
+          esac
+          printf '%s' "$url" > "$RUNNER_TEMP/preview-url"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "preview url $url" >> "$GITHUB_STEP_SUMMARY"
 
-  comment:
-    name: Task - Comment the preview url
-    needs: apply
-    if: ${{ inputs.run_azure && inputs.preview_action == 'apply' && needs.apply.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Task - Checkout preview script
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: sirius-template
-
-      - name: Task - Update the preview comment
+      - name: Task - Comment the preview url
         env:
           COMMENT_MARKER: ${{ inputs.comment_marker }}
           GITHUB_TOKEN: ${{ github.token }}
           PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
-          PREVIEW_URL: ${{ needs.apply.outputs.url }}
-        run: python3 sirius-template/src/tf_preview.py --write-comment --pull-request-number "$PULL_REQUEST_NUMBER" --comment-url "$PREVIEW_URL"
+        run: |
+          set -euo pipefail
+          url=$(cat "$RUNNER_TEMP/preview-url")
+          python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --write-comment --pull-request-number "$PULL_REQUEST_NUMBER" --comment-url "$url"
 
   destroy:
     name: Task - Destroy the preview
