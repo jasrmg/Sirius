@@ -83,6 +83,21 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("azure_client_id", err)
 
+    def test_require_settings_passes_when_ids_are_present(self):
+        code, _, err = self.run_main(
+            ["--require-settings"],
+            {
+                "AZURE_CLIENT_ID": "client",
+                "AZURE_TENANT_ID": "tenant",
+                "AZURE_SUBSCRIPTION_ID": "subscription",
+                "BACKEND_RESOURCE_GROUP": "rg-state",
+                "BACKEND_STORAGE_ACCOUNT": "ststate",
+                "BACKEND_CONTAINER": "tfstate",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+
     def test_prints_leftover_numbers(self):
         code, out, _ = self.run_main(
             [
