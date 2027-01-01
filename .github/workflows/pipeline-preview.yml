@@ -10,6 +10,11 @@ on:
         required: false
         type: boolean
         default: false
+      preview_environment:
+        description: GitHub Environment that holds the preview Azure secrets. Required when run_azure is true
+        required: false
+        type: string
+        default: ""
       preview_action:
         description: apply, destroy, or cleanup
         required: true
@@ -45,32 +50,32 @@ on:
         type: string
         default: .terraform-version
       azure_client_id:
-        description: Application client id used for GitHub OIDC login
+        description: Fallback client id when secret AZURE_CLIENT_ID is empty
         required: false
         type: string
         default: ""
       azure_tenant_id:
-        description: Microsoft Entra tenant id used for GitHub OIDC login
+        description: Fallback tenant id when secret AZURE_TENANT_ID is empty
         required: false
         type: string
         default: ""
       azure_subscription_id:
-        description: Azure subscription id used for GitHub OIDC login
+        description: Fallback subscription id when secret AZURE_SUBSCRIPTION_ID is empty
         required: false
         type: string
         default: ""
       backend_resource_group:
-        description: Resource group that holds the Terraform state storage account
+        description: Fallback state resource group when secret STATE_RESOURCE_GROUP is empty
         required: false
         type: string
         default: ""
       backend_storage_account:
-        description: Storage account that holds Terraform state
+        description: Fallback state storage account when secret STATE_STORAGE_ACCOUNT is empty
         required: false
         type: string
         default: ""
       backend_container:
-        description: Blob container that holds Terraform state
+        description: Fallback state container when secret STATE_CONTAINER is empty
         required: false
         type: string
         default: tfstate
@@ -134,14 +139,9 @@ jobs:
         env:
           RUN_AZURE: ${{ inputs.run_azure }}
           PREVIEW_ACTION: ${{ inputs.preview_action }}
+          PREVIEW_ENVIRONMENT: ${{ inputs.preview_environment }}
           IMAGE: ${{ inputs.image }}
           PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
-          AZURE_CLIENT_ID: ${{ inputs.azure_client_id }}
-          AZURE_TENANT_ID: ${{ inputs.azure_tenant_id }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
         run: |
           set -euo pipefail
           args=(--action "$PREVIEW_ACTION")
@@ -150,8 +150,9 @@ jobs:
           elif [ "$PREVIEW_ACTION" = "destroy" ]; then
             args+=(--pull-request-number "$PULL_REQUEST_NUMBER")
           fi
-          if [ "$RUN_AZURE" = "true" ]; then
-            args+=(--require-settings)
+          if [ "$RUN_AZURE" = "true" ] && [ -z "$PREVIEW_ENVIRONMENT" ]; then
+            echo "preview_environment is required when run_azure is true." >&2
+            exit 1
           fi
           python3 sirius-template/src/tf_preview.py "${args[@]}"
           echo "preview action $PREVIEW_ACTION, azure $RUN_AZURE" >> "$GITHUB_STEP_SUMMARY"
@@ -170,6 +171,7 @@ jobs:
     needs: prepare
     if: ${{ inputs.run_azure && inputs.preview_action == 'apply' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.preview_environment }}
     permissions:
       contents: read
       id-token: write
@@ -181,9 +183,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout Carina
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -205,12 +207,22 @@ jobs:
           terraform_version: ${{ needs.prepare.outputs.version }}
           terraform_wrapper: false
 
+      - name: Task - Check the Azure settings
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --require-settings
+
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the preview
         env:
@@ -224,9 +236,9 @@ jobs:
           DIRECTORY: ${{ inputs.terraform_directory }}
           IMAGE: ${{ inputs.image }}
           PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --state-key --pull-request-number "$PULL_REQUEST_NUMBER")
@@ -275,6 +287,7 @@ jobs:
     needs: prepare
     if: ${{ inputs.run_azure && inputs.preview_action == 'destroy' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.preview_environment }}
     permissions:
       contents: read
       id-token: write
@@ -284,9 +297,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout Carina
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -308,12 +321,22 @@ jobs:
           terraform_version: ${{ needs.prepare.outputs.version }}
           terraform_wrapper: false
 
+      - name: Task - Check the Azure settings
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --require-settings
+
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the destroy
         env:
@@ -325,9 +348,9 @@ jobs:
         env:
           DIRECTORY: ${{ inputs.terraform_directory }}
           PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
         run: |
           set -euo pipefail
           key=$(python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --state-key --pull-request-number "$PULL_REQUEST_NUMBER")
@@ -373,6 +396,7 @@ jobs:
     needs: prepare
     if: ${{ inputs.run_azure && inputs.preview_action == 'cleanup' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.preview_environment }}
     permissions:
       contents: read
       id-token: write
@@ -380,9 +404,9 @@ jobs:
     env:
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
-      ARM_TENANT_ID: ${{ inputs.azure_tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.azure_subscription_id }}
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
     steps:
       - name: Task - Checkout Carina
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -404,12 +428,22 @@ jobs:
           terraform_version: ${{ needs.prepare.outputs.version }}
           terraform_wrapper: false
 
+      - name: Task - Check the Azure settings
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
+        run: python3 "$GITHUB_WORKSPACE/sirius-template/src/tf_preview.py" --require-settings
+
       - name: Task - Log in to Azure
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
-          client-id: ${{ inputs.azure_client_id }}
-          tenant-id: ${{ inputs.azure_tenant_id }}
-          subscription-id: ${{ inputs.azure_subscription_id }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID || inputs.azure_client_id }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || inputs.azure_tenant_id }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || inputs.azure_subscription_id }}
 
       - name: Task - Pass Terraform secrets to the cleanup
         env:
@@ -420,9 +454,9 @@ jobs:
       - name: Task - Destroy previews whose pull request is closed
         env:
           DIRECTORY: ${{ inputs.terraform_directory }}
-          BACKEND_RESOURCE_GROUP: ${{ inputs.backend_resource_group }}
-          BACKEND_STORAGE_ACCOUNT: ${{ inputs.backend_storage_account }}
-          BACKEND_CONTAINER: ${{ inputs.backend_container }}
+          BACKEND_RESOURCE_GROUP: ${{ secrets.STATE_RESOURCE_GROUP || secrets.BACKEND_RESOURCE_GROUP || inputs.backend_resource_group }}
+          BACKEND_STORAGE_ACCOUNT: ${{ secrets.STATE_STORAGE_ACCOUNT || secrets.BACKEND_STORAGE_ACCOUNT || inputs.backend_storage_account }}
+          BACKEND_CONTAINER: ${{ secrets.STATE_CONTAINER || inputs.backend_container }}
           COMMENT_MARKER: ${{ inputs.comment_marker }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
